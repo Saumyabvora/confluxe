@@ -1,0 +1,88 @@
+{
+  "payload": {
+    "AmazonOrderId": "407-1234567-8901234",
+    "PurchaseDate": "2026-04-01T09:00:00Z",
+    "LastUpdateDate": "2026-04-01T09:05:00Z",
+    "OrderStatus": "Unshipped",
+    "FulfillmentChannel": "MFN",
+    "SalesChannel": "Amazon.in",
+    "OrderType": "StandardOrder",
+    "MarketplaceId": "A21TJRUUN4KGV",
+    "IsBusinessOrder": false,
+    "IsPrime": false,
+    "OrderTotal": {
+      "CurrencyCode": "INR",
+      "Amount": "3498.00"
+    },
+    "ShippingAddress": {
+      "Name": "Rahul Mehta",
+      "AddressLine1": "B-204, Sea Breeze Apartments",
+      "AddressLine2": "Andheri West",
+      "AddressLine3": null,
+      "City": "Mumbai",
+      "StateOrRegion": "Maharashtra",
+      "PostalCode": "400053",
+      "CountryCode": "IN",
+      "Phone": "+91-9123456780",
+      "AddressType": "Residential"
+    },
+    "BuyerInfo": {
+      "BuyerEmail": "abc123xyz@marketplace.amazon.in",
+      "BuyerName": "Rahul Mehta"
+    },
+    "OrderItems": [
+      {
+        "ASIN": "B0EXAMPLE01",
+        "SellerSKU": "AYR-TEA-500",
+        "OrderItemId": "1234567890123",
+        "Title": "Ayurvedic Herbal Tea - Tulsi Ginger - 500g",
+        "QuantityOrdered": 2,
+        "QuantityShipped": 0,
+        "ItemPrice": {
+          "CurrencyCode": "INR",
+          "Amount": "1198.00"
+        },
+        "ItemTax": {
+          "CurrencyCode": "INR",
+          "Amount": "59.90"
+        },
+        "ShippingPrice": {
+          "CurrencyCode": "INR",
+          "Amount": "0.00"
+        },
+        "PromotionDiscount": {
+          "CurrencyCode": "INR",
+          "Amount": "0.00"
+        },
+        "IsGift": "false",
+        "IsTransparency": false
+      },
+      {
+        "ASIN": "B0EXAMPLE02",
+        "SellerSKU": "COP-BTL-750",
+        "OrderItemId": "1234567890124",
+        "Title": "Pure Copper Water Bottle - Hammered Finish - 750ml",
+        "QuantityOrdered": 1,
+        "QuantityShipped": 0,
+        "ItemPrice": {
+          "CurrencyCode": "INR",
+          "Amount": "2300.00"
+        },
+        "ItemTax": {
+          "CurrencyCode": "INR",
+          "Amount": "115.00"
+        },
+        "ShippingPrice": {
+          "CurrencyCode": "INR",
+          "Amount": "0.00"
+        },
+        "PromotionDiscount": {
+          "CurrencyCode": "INR",
+          "Amount": "0.00"
+        },
+        "IsGift": "false",
+        "IsTransparency": false
+      }
+    ]
+  }
+}
