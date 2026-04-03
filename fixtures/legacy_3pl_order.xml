@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Order>
+    <OrderHeader>
+        <OrderNumber>3PL-2026-00142</OrderNumber>
+        <OrderDate>2026-04-01T10:30:00Z</OrderDate>
+        <OrderType>Standard</OrderType>
+        <CustomerInfo>
+            <Name>Ananya Reddy</Name>
+            <Email>ananya.reddy@outlook.com</Email>
+            <Phone>+91-8765432109</Phone>
+        </CustomerInfo>
+    </OrderHeader>
+    <LineItems>
+        <Item sku="SR-BLK-L" description="Silk Blend Saree - Black" quantity="1" unitPrice="4999.00" currency="INR" />
+        <Item sku="PB-GLD-OS" description="Pearl Beaded Clutch - Gold" quantity="1" unitPrice="1299.00" currency="INR" />
+    </LineItems>
+    <ShippingDetails>
+        <Method>Express</Method>
+        <Carrier>BlueDart</Carrier>
+        <Address>
+            <Line1>15 Jubilee Hills Road No. 5</Line1>
+            <Line2>Near KBR Park</Line2>
+            <City>Hyderabad</City>
+            <State>Telangana</State>
+            <PostalCode>500033</PostalCode>
+            <Country>IN</Country>
+        </Address>
+    </ShippingDetails>
+    <OrderTotal currency="INR">6298.00</OrderTotal>
+</Order>
