@@ -1,0 +1,36 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: confluxe
+      POSTGRES_PASSWORD: confluxe
+      POSTGRES_DB: order_ingestion
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U confluxe -d order_ingestion"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    ports:
+      - "5432:5432"
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://confluxe:confluxe@db:5432/order_ingestion
+      SHOPIFY_WEBHOOK_SECRET: test_webhook_secret_for_dev
+      WATCH_DIR: /app/watch_dir/incoming
+      POLL_INTERVAL_SECONDS: "30"
+    volumes:
+      - ./watch_dir:/app/watch_dir
+    command: >
+      bash -c "alembic upgrade head && uvicorn src.main:app --host 0.0.0.0 --port 8000"
+
+volumes:
+  pgdata:
