@@ -21,3 +21,4 @@ watch_dir/failed/*
 !watch_dir/processed/.gitkeep
 !watch_dir/failed/.gitkeep
 .pipeline/
+.claude/
