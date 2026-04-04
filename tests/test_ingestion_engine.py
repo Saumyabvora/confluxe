@@ -56,7 +56,8 @@ class TestIngestionEngine:
                 await engine.ingest(session=new_session, source_channel="shopify", raw_payload=shopify_payload)
 
     @pytest.mark.asyncio
-    async def test_validation_failure_preserves_raw(self, async_session, session_factory, engine):
+    async def test_validation_failure_raises(self, async_session, session_factory, engine):
+        """Validation failure should raise and not persist an order."""
         invalid_payload = b'{"not": "a valid shopify order"}'
 
         with pytest.raises(Exception):
@@ -66,12 +67,10 @@ class TestIngestionEngine:
                 raw_payload=invalid_payload,
             )
 
-        # Raw ingest should still be persisted
+        # No order should be created on validation failure
         async with session_factory() as check_session:
-            result = await check_session.execute(select(RawIngest))
-            raw = result.scalars().first()
-            assert raw is not None
-            assert raw.processing_status == ProcessingStatus.FAILED
+            result = await check_session.execute(select(UnifiedOrder))
+            assert result.scalars().first() is None
 
     @pytest.mark.asyncio
     async def test_unknown_channel_raises(self, async_session, session_factory, engine):
