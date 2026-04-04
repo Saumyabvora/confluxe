@@ -22,6 +22,8 @@ from src.domain.enums import (
 
 
 class OrderLineItemCreate(BaseModel):
+    """Input schema for creating a line item."""
+
     external_line_item_id: str
     sku: str
     product_name: str
@@ -34,6 +36,8 @@ class OrderLineItemCreate(BaseModel):
 
 
 class OrderLineItemRead(BaseModel):
+    """Output schema for a persisted line item."""
+
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
     id: UUID
@@ -54,6 +58,8 @@ class OrderLineItemRead(BaseModel):
 
 
 class UnifiedOrderCreate(BaseModel):
+    """Input schema for creating a unified order with line items."""
+
     external_order_id: str
     source_channel: SourceChannel
     customer_email: str | None = None
@@ -72,6 +78,8 @@ class UnifiedOrderCreate(BaseModel):
 
 
 class UnifiedOrderRead(BaseModel):
+    """Output schema for a persisted order with relationships."""
+
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
     id: UUID
@@ -101,6 +109,8 @@ class UnifiedOrderRead(BaseModel):
 
 
 class OrderEventCreate(BaseModel):
+    """Input schema for logging an order event."""
+
     order_id: UUID | None = None
     event_type: EventType
     source: EventSource
@@ -113,6 +123,8 @@ class OrderEventCreate(BaseModel):
 
 
 class OrderEventRead(BaseModel):
+    """Output schema for a persisted order event."""
+
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
     id: UUID
@@ -137,6 +149,8 @@ class OrderEventRead(BaseModel):
 
 
 class RawIngestCreate(BaseModel):
+    """Input schema for persisting a raw payload."""
+
     source_channel: SourceChannel
     raw_payload: str
     content_type: str
@@ -145,6 +159,8 @@ class RawIngestCreate(BaseModel):
 
 
 class RawIngestRead(BaseModel):
+    """Output schema for a raw ingest record."""
+
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
     id: UUID
@@ -164,5 +180,7 @@ class RawIngestRead(BaseModel):
 
 
 class ResolveExceptionRequest(BaseModel):
+    """Request body for resolving an exception."""
+
     resolved_by: str
     resolution_notes: str = ""

@@ -35,6 +35,7 @@ class DirectoryPoller:
         self._task: asyncio.Task | None = None
 
     async def start(self) -> None:
+        """Launch the background polling task."""
         self._running = True
         # Ensure directories exist
         self.watch_dir.mkdir(parents=True, exist_ok=True)
@@ -48,6 +49,7 @@ class DirectoryPoller:
         )
 
     async def stop(self) -> None:
+        """Gracefully cancel the polling task."""
         self._running = False
         if self._task:
             self._task.cancel()

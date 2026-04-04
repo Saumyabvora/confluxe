@@ -27,6 +27,7 @@ class ShopifyClient:
         )
 
     async def get_order(self, order_id: str) -> dict[str, Any]:
+        """Fetch a single order by ID from the Shopify REST Admin API."""
         await self.rate_limiter.acquire()
         response = await self._client.get(f"{self.base_url}/orders/{order_id}.json")
         self._sync_rate_limit(response)
@@ -34,6 +35,7 @@ class ShopifyClient:
         return response.json()["order"]
 
     async def list_orders(self, params: dict | None = None) -> list[dict[str, Any]]:
+        """Fetch orders with optional query parameters."""
         await self.rate_limiter.acquire()
         response = await self._client.get(
             f"{self.base_url}/orders.json", params=params or {}
@@ -54,4 +56,5 @@ class ShopifyClient:
                 logger.debug("Could not parse rate limit header: %s", header)
 
     async def close(self) -> None:
+        """Close the underlying HTTP client connection."""
         await self._client.aclose()

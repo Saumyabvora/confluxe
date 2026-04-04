@@ -23,6 +23,7 @@ async def list_exceptions(
     limit: int = Query(default=50, le=200),
     offset: int = Query(default=0, ge=0),
 ):
+    """List open exceptions with optional severity/type/channel filters."""
     return await agent_service.get_open_exceptions(
         session, severity, exception_type, source_channel, limit, offset
     )
@@ -34,6 +35,7 @@ async def get_order_context(
     session: AsyncSession = Depends(get_session),
     agent_service: AgentService = Depends(_get_agent_service),
 ):
+    """Return complete order context for agent reasoning."""
     context = await agent_service.get_order_context(session, order_id)
     if not context:
         raise HTTPException(status_code=404, detail="Order not found")
@@ -47,6 +49,7 @@ async def resolve_exception(
     session: AsyncSession = Depends(get_session),
     agent_service: AgentService = Depends(_get_agent_service),
 ):
+    """Mark an exception as resolved and log a resolution event."""
     try:
         event = await agent_service.resolve_exception(
             session, exception_id, body.resolved_by, body.resolution_notes
@@ -61,4 +64,5 @@ async def exception_summary(
     session: AsyncSession = Depends(get_session),
     agent_service: AgentService = Depends(_get_agent_service),
 ):
+    """Return aggregate exception counts grouped by severity, type, and channel."""
     return await agent_service.get_summary(session)

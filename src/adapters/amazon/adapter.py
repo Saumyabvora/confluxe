@@ -30,11 +30,13 @@ class AmazonAdapter(OrderAdapter):
 
     @property
     def channel_name(self) -> str:
+        """Return 'amazon' as the channel identifier."""
         return "amazon"
 
     async def validate_payload(
         self, raw_payload: bytes, *, headers: dict | None = None
     ) -> tuple[bool, Optional[str]]:
+        """Validate JSON payload against Amazon SP-API schema."""
         # Production: verify SNS message signature
         try:
             data = json.loads(raw_payload)
@@ -48,11 +50,13 @@ class AmazonAdapter(OrderAdapter):
             return False, f"Amazon payload validation failed: {e}"
 
     async def transform(self, raw_payload: bytes) -> UnifiedOrderCreate:
+        """Transform Amazon order to unified model (stubbed)."""
         data = json.loads(raw_payload)
         order_data = data.get("payload", data)
         amazon_order = AmazonOrder.model_validate(order_data)
         return transform_amazon_order(amazon_order)
 
     async def acknowledge(self, external_order_id: str) -> bool:
+        """No-op — Amazon does not require explicit acknowledgement."""
         # Amazon SP-API does not require explicit webhook acknowledgement
         return True

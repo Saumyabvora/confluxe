@@ -17,6 +17,7 @@ class AsyncTokenBucket:
         self._lock = asyncio.Lock()
 
     async def acquire(self, tokens: float = 1.0, timeout: Optional[float] = None) -> bool:
+        """Acquire tokens from the bucket, waiting if necessary until available or timeout."""
         if tokens > self._capacity:
             raise ValueError(f"Requested {tokens} exceeds capacity {self._capacity}")
         deadline = None if timeout is None else time.monotonic() + timeout
@@ -44,6 +45,7 @@ class AsyncTokenBucket:
 
     @property
     def available_tokens(self) -> float:
+        """Return the current number of available tokens."""
         return self._tokens
 
     async def __aenter__(self) -> "AsyncTokenBucket":
@@ -81,6 +83,7 @@ class TokenBucketRateLimiter:
         self.capacity = capacity
 
     async def acquire(self, timeout: Optional[float] = None) -> bool:
+        """Acquire a token, logging a warning on timeout."""
         acquired = await self._bucket.acquire(timeout=timeout)
         if not acquired:
             logger.warning(
@@ -89,6 +92,7 @@ class TokenBucketRateLimiter:
         return acquired
 
     async def sync_tokens(self, server_remaining: float) -> None:
+        """Sync local token count with the server-reported remaining capacity."""
         await self._bucket.sync_tokens(server_remaining)
         logger.debug(
             "Rate limiter synced: %.1f tokens remaining for %s",
@@ -97,6 +101,7 @@ class TokenBucketRateLimiter:
         )
 
     async def backoff(self, seconds: float) -> None:
+        """Zero tokens and wait for the specified backoff period."""
         logger.warning(
             "Rate limiter backoff: %.1fs for %s", seconds, self.adapter_name
         )
@@ -104,4 +109,5 @@ class TokenBucketRateLimiter:
 
     @property
     def available_tokens(self) -> float:
+        """Return the current number of available tokens."""
         return self._bucket.available_tokens

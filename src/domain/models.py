@@ -19,6 +19,8 @@ from src.domain.enums import (
 
 
 class UnifiedOrder(Base):
+    """Source-agnostic order record — the core domain entity."""
+
     __tablename__ = "unified_orders"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -64,6 +66,8 @@ class UnifiedOrder(Base):
 
 
 class OrderLineItem(Base):
+    """Individual product line within an order."""
+
     __tablename__ = "order_line_items"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -86,6 +90,8 @@ class OrderLineItem(Base):
 
 
 class OrderEvent(Base):
+    """Lifecycle event for audit trail and agent-ready exception tracking."""
+
     __tablename__ = "order_events"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -117,6 +123,8 @@ class OrderEvent(Base):
 
 
 class RawIngest(Base):
+    """Immutable record of the exact payload received from a source system."""
+
     __tablename__ = "raw_ingests"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

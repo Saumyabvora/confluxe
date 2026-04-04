@@ -2,12 +2,16 @@ from enum import Enum
 
 
 class SourceChannel(str, Enum):
+    """Origin platform for an ingested order."""
+
     SHOPIFY = "shopify"
     AMAZON = "amazon"
     LEGACY_3PL = "legacy_3pl"
 
 
 class OrderStatus(str, Enum):
+    """Lifecycle status of a unified order."""
+
     RECEIVED = "received"
     VALIDATED = "validated"
     PROCESSING = "processing"
@@ -17,6 +21,8 @@ class OrderStatus(str, Enum):
 
 
 class FulfillmentStatus(str, Enum):
+    """Shipment status of an individual line item."""
+
     PENDING = "pending"
     SHIPPED = "shipped"
     DELIVERED = "delivered"
@@ -25,6 +31,8 @@ class FulfillmentStatus(str, Enum):
 
 
 class EventType(str, Enum):
+    """Categorization of order lifecycle events."""
+
     INGESTION_STARTED = "ingestion_started"
     INGESTION_COMPLETED = "ingestion_completed"
     VALIDATION_PASSED = "validation_passed"
@@ -45,6 +53,8 @@ class EventType(str, Enum):
 
 
 class EventSource(str, Enum):
+    """System or channel that produced an event."""
+
     SYSTEM = "system"
     SHOPIFY_WEBHOOK = "shopify_webhook"
     AMAZON_WEBHOOK = "amazon_webhook"
@@ -54,6 +64,8 @@ class EventSource(str, Enum):
 
 
 class Severity(str, Enum):
+    """Severity level for order events and exceptions."""
+
     INFO = "info"
     WARNING = "warning"
     ERROR = "error"
@@ -61,6 +73,8 @@ class Severity(str, Enum):
 
 
 class ExceptionType(str, Enum):
+    """Classification of actionable exceptions for agent consumption."""
+
     FULFILLMENT_FAILURE = "fulfillment_failure"
     HANDOFF_FAILURE = "handoff_failure"
     DATA_DISCREPANCY = "data_discrepancy"
@@ -71,6 +85,8 @@ class ExceptionType(str, Enum):
 
 
 class ProcessingStatus(str, Enum):
+    """Processing state of a raw ingest record."""
+
     PENDING = "pending"
     PROCESSED = "processed"
     FAILED = "failed"

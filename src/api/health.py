@@ -10,6 +10,7 @@ router = APIRouter(tags=["health"])
 
 @router.get("/health")
 async def health_check(session: AsyncSession = Depends(get_session)):
+    """Check database connectivity and report adapter status."""
     try:
         await session.execute(text("SELECT 1"))
         db_status = "healthy"

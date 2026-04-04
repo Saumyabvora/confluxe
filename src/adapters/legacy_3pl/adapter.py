@@ -29,11 +29,13 @@ class Legacy3PLAdapter(OrderAdapter):
 
     @property
     def channel_name(self) -> str:
+        """Return 'legacy_3pl' as the channel identifier."""
         return "legacy_3pl"
 
     async def validate_payload(
         self, raw_payload: bytes, *, headers: dict | None = None
     ) -> tuple[bool, Optional[str]]:
+        """Validate XML structure for required order elements."""
         try:
             root = ET.fromstring(raw_payload)
             if root.tag != "Order":
@@ -47,11 +49,13 @@ class Legacy3PLAdapter(OrderAdapter):
             return False, f"XML parse error: {e}"
 
     async def transform(self, raw_payload: bytes) -> UnifiedOrderCreate:
+        """Transform 3PL XML order to unified model (stubbed)."""
         parsed = self._parse_xml_to_dict(raw_payload)
         order = ThreePLOrder.model_validate(parsed)
         return transform_3pl_order(order)
 
     async def acknowledge(self, external_order_id: str) -> bool:
+        """No-op — 3PL acknowledgement handled externally."""
         # 3PL acknowledgement would typically be a status file drop or API callback
         return True
 

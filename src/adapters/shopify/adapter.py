@@ -24,11 +24,13 @@ class ShopifyAdapter(OrderAdapter):
 
     @property
     def channel_name(self) -> str:
+        """Return 'shopify' as the channel identifier."""
         return "shopify"
 
     async def validate_payload(
         self, raw_payload: bytes, *, headers: dict | None = None
     ) -> tuple[bool, Optional[str]]:
+        """Verify HMAC signature and validate JSON against Shopify schema."""
         # HMAC verification when secret is configured
         if headers:
             hmac_header = headers.get("x-shopify-hmac-sha256") or headers.get("X-Shopify-Hmac-SHA256")
@@ -49,12 +51,13 @@ class ShopifyAdapter(OrderAdapter):
             return False, f"Payload validation failed: {e}"
 
     async def transform(self, raw_payload: bytes) -> UnifiedOrderCreate:
+        """Parse and transform Shopify webhook payload to unified order."""
         data = json.loads(raw_payload)
         shopify_order = ShopifyOrder.model_validate(data)
         return transform_shopify_order(shopify_order)
 
     async def acknowledge(self, external_order_id: str) -> bool:
-        # Shopify considers a 200 from the webhook endpoint as acknowledgement
+        """No-op — Shopify considers a 200 response as acknowledgement."""
         return True
 
     def _verify_hmac(self, raw_body: bytes, hmac_header: str) -> bool:

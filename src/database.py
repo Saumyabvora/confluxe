@@ -22,10 +22,13 @@ async_session_factory = async_sessionmaker(
 
 
 class Base(DeclarativeBase):
+    """Declarative base for all ORM models."""
+
     pass
 
 
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
+    """Yield an async session with automatic rollback on exception."""
     async with async_session_factory() as session:
         try:
             yield session

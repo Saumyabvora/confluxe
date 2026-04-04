@@ -24,6 +24,7 @@ class OrderService:
         session: AsyncSession,
         data: schemas.UnifiedOrderCreate,
     ) -> models.UnifiedOrder:
+        """Persist a new order with line items, returning the flushed ORM instance."""
         order = models.UnifiedOrder(
             external_order_id=data.external_order_id,
             source_channel=data.source_channel,
@@ -65,6 +66,7 @@ class OrderService:
         session: AsyncSession,
         data: schemas.OrderEventCreate,
     ) -> models.OrderEvent:
+        """Persist an order lifecycle event."""
         event = models.OrderEvent(
             order_id=data.order_id,
             event_type=data.event_type,
@@ -85,6 +87,7 @@ class OrderService:
         session: AsyncSession,
         data: schemas.RawIngestCreate,
     ) -> models.RawIngest:
+        """Persist a raw payload record for auditability."""
         raw_ingest = models.RawIngest(
             source_channel=data.source_channel,
             raw_payload=data.raw_payload,
@@ -106,6 +109,7 @@ class OrderService:
         checksum: str,
         exclude_id: UUID | None = None,
     ) -> bool:
+        """Return True if a payload with this checksum already exists."""
         stmt = select(models.RawIngest.id).where(
             models.RawIngest.checksum == checksum,
         )
@@ -119,6 +123,7 @@ class OrderService:
         session: AsyncSession,
         order_id: UUID,
     ) -> models.UnifiedOrder | None:
+        """Fetch a single order with all relationships eager-loaded."""
         stmt = (
             select(models.UnifiedOrder)
             .where(models.UnifiedOrder.id == order_id)
@@ -139,6 +144,7 @@ class OrderService:
         limit: int = 50,
         offset: int = 0,
     ) -> list[models.UnifiedOrder]:
+        """Query orders with optional filters and pagination."""
         stmt = select(models.UnifiedOrder).options(
             selectinload(models.UnifiedOrder.line_items),
             selectinload(models.UnifiedOrder.events),
@@ -162,6 +168,7 @@ class OrderService:
         raw_ingest_id: UUID,
         order_id: UUID,
     ) -> None:
+        """Associate a raw ingest record with its processed order."""
         stmt = select(models.RawIngest).where(models.RawIngest.id == raw_ingest_id)
         result = await session.execute(stmt)
         raw_ingest = result.scalar_one()
@@ -175,6 +182,7 @@ class OrderService:
         new_status: enums.OrderStatus,
         metadata_updates: dict | None = None,
     ) -> models.UnifiedOrder:
+        """Update order status, merge metadata, and log a STATUS_CHANGED event."""
         stmt = select(models.UnifiedOrder).where(models.UnifiedOrder.id == order_id)
         result = await session.execute(stmt)
         order = result.scalar_one()

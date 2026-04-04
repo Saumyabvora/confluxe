@@ -50,6 +50,7 @@ class IngestionEngine:
         self._adapters: dict[str, OrderAdapter] = {}
 
     def register_adapter(self, adapter: OrderAdapter) -> None:
+        """Register a channel adapter in the routing registry."""
         self._adapters[adapter.channel_name] = adapter
         logger.info("Registered adapter: %s", adapter.channel_name)
 
@@ -61,6 +62,7 @@ class IngestionEngine:
         content_type: str = "application/json",
         headers: dict | None = None,
     ) -> UnifiedOrder:
+        """Execute the full ingestion pipeline: store raw -> validate -> transform -> persist."""
         correlation_id = str(uuid.uuid4())
         event_source = _EVENT_SOURCE_MAP.get(source_channel, EventSource.SYSTEM)
         checksum = hashlib.sha256(raw_payload).hexdigest()
@@ -190,7 +192,7 @@ class IngestionEngine:
         raw_payload: bytes,
         content_type: str,
         checksum: str,
-    ):
+    ) -> "RawIngest":
         """Persist raw payload in a separate session for durability."""
         async with self.session_factory() as sep_session:
             raw_ingest = await self.order_service.create_raw_ingest(
