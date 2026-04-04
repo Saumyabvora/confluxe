@@ -89,10 +89,12 @@ class DirectoryPoller:
                 await session.commit()
             shutil.move(str(file_path), str(self.processed_dir / file_path.name))
             logger.info("Processed successfully: %s", file_path.name)
-        except NotImplementedError:
-            # Expected for stubbed transformer -- move to processed to avoid infinite retry
-            shutil.move(str(file_path), str(self.processed_dir / file_path.name))
-            logger.info("Stubbed processing (moved to processed): %s", file_path.name)
-        except Exception:
-            logger.exception("Failed to process: %s", file_path.name)
-            shutil.move(str(file_path), str(self.failed_dir / file_path.name))
+        except Exception as e:
+            # Stubbed adapters raise NotImplementedError (possibly wrapped in IngestionError)
+            is_stubbed = "stubbed" in str(e).lower() or "NotImplementedError" in str(type(e).__mro__)
+            if is_stubbed:
+                shutil.move(str(file_path), str(self.processed_dir / file_path.name))
+                logger.info("Stubbed processing (moved to processed): %s", file_path.name)
+            else:
+                logger.exception("Failed to process: %s", file_path.name)
+                shutil.move(str(file_path), str(self.failed_dir / file_path.name))
