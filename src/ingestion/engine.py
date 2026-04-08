@@ -67,7 +67,15 @@ class IngestionEngine:
         event_source = _EVENT_SOURCE_MAP.get(source_channel, EventSource.SYSTEM)
         checksum = hashlib.sha256(raw_payload).hexdigest()
 
-        # Step 1: Persist raw ingest immediately for durability
+        # Step 1: Check for duplicates before persisting anything.
+        # This avoids hitting the unique constraint on raw_ingests.checksum.
+        if await self.order_service.check_duplicate(session, checksum):
+            logger.info("Duplicate payload detected (checksum=%s)", checksum[:12])
+            raise DuplicateIngestError(
+                "Duplicate payload detected", adapter_name=source_channel
+            )
+
+        # Step 2: Persist raw ingest immediately for durability.
         # Uses a separate short-lived connection to ensure the raw payload
         # survives even if the main transaction rolls back later.
         raw_ingest = await self._persist_raw_ingest(
@@ -77,13 +85,6 @@ class IngestionEngine:
             content_type=content_type,
             checksum=checksum,
         )
-
-        # Step 2: Check for duplicates (use main session to see committed data)
-        if await self.order_service.check_duplicate(session, checksum, exclude_id=raw_ingest.id):
-            logger.info("Duplicate payload detected (checksum=%s)", checksum[:12])
-            raise DuplicateIngestError(
-                "Duplicate payload detected", adapter_name=source_channel
-            )
 
         # Step 3: Look up adapter
         adapter = self._adapters.get(source_channel)
