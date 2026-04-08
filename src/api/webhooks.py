@@ -60,6 +60,14 @@ async def amazon_webhook(
     raw_body = await request.body()
     checksum = hashlib.sha256(raw_body).hexdigest()
 
+    # Check for duplicate before inserting
+    from sqlalchemy import select
+    existing = await session.execute(
+        select(RawIngest.id).where(RawIngest.checksum == checksum).limit(1)
+    )
+    if existing.scalar_one_or_none() is not None:
+        return {"status": "duplicate", "message": "Payload already processed"}
+
     raw_ingest = RawIngest(
         source_channel=SourceChannel.AMAZON,
         raw_payload=raw_body.decode("utf-8", errors="replace"),
