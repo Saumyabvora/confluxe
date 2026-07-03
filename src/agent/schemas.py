@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from src.domain.enums import (
     EventSource,
@@ -71,6 +71,24 @@ class EnrichedExceptionView(BaseModel):
     event_timeline: list[EventTimelineEntry] = []
     suggested_action: str = ""
     computed_metadata: dict = {}
+
+
+class AgentWorkItem(BaseModel):
+    """Compact exception card for triage-first agent reads."""
+
+    id: UUID
+    exception_type: ExceptionType
+    severity: Severity
+    order_external_id: Optional[str] = None
+    suggested_action: str
+    age: float
+
+
+class AgentWorkItemsPage(BaseModel):
+    """Cursor-paged work item list."""
+
+    items: list[AgentWorkItem] = Field(default_factory=list)
+    next_cursor: Optional[str] = None
 
 
 class OrderContextView(BaseModel):

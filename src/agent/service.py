@@ -1,13 +1,17 @@
+import base64
+import json
 import logging
 from datetime import datetime, timezone
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import String, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.agent.schemas import (
     SUGGESTED_ACTIONS,
+    AgentWorkItem,
+    AgentWorkItemsPage,
     EnrichedExceptionView,
     EventTimelineEntry,
     ExceptionSummary,
@@ -33,6 +37,59 @@ class AgentService:
 
     def __init__(self, order_service: OrderService) -> None:
         self.order_service = order_service
+
+    async def get_work_items(
+        self,
+        session: AsyncSession,
+        limit: int = 50,
+        cursor: str | None = None,
+    ) -> AgentWorkItemsPage:
+        """Return compact open-exception work items with cursor pagination."""
+        created_at_expr = OrderEvent.created_at
+        cursor_created_at = None
+        cursor_id = None
+        if cursor:
+            cursor_created_at, cursor_id = self._decode_work_items_cursor(cursor)
+            if session.get_bind().dialect.name == "sqlite":
+                created_at_expr = cast(OrderEvent.created_at, String)
+                cursor_created_at = self._sqlite_datetime_key(cursor_created_at)
+
+        query = (
+            select(OrderEvent)
+            .options(selectinload(OrderEvent.order))
+            .where(OrderEvent.exception_type.isnot(None))
+            .where(OrderEvent.resolved == False)  # noqa: E712
+            .order_by(created_at_expr.desc(), OrderEvent.id.desc())
+        )
+
+        if cursor:
+            query = query.where(
+                or_(
+                    created_at_expr < cursor_created_at,
+                    and_(
+                        created_at_expr == cursor_created_at,
+                        OrderEvent.id < cursor_id,
+                    ),
+                )
+            )
+
+        result = await session.execute(query.limit(limit + 1))
+        events = result.scalars().all()
+        page_events = list(events[:limit])
+
+        next_cursor = None
+        if len(events) > limit and page_events:
+            last_event = page_events[-1]
+            next_cursor = self._encode_work_items_cursor(
+                last_event.created_at,
+                last_event.id,
+            )
+
+        now = datetime.now(timezone.utc)
+        return AgentWorkItemsPage(
+            items=[self._build_work_item(event, now) for event in page_events],
+            next_cursor=next_cursor,
+        )
 
     async def get_open_exceptions(
         self,
@@ -237,6 +294,54 @@ class AgentService:
             by_channel=by_channel,
             oldest_unresolved_at=oldest,
         )
+
+    def _build_work_item(self, event: OrderEvent, now: datetime) -> AgentWorkItem:
+        """Build the compact card without timeline or raw payload fields."""
+        created_utc = (
+            event.created_at.replace(tzinfo=timezone.utc)
+            if event.created_at.tzinfo is None
+            else event.created_at
+        )
+        order_external_id = event.order.external_order_id if event.order else None
+        suggested = SUGGESTED_ACTIONS.get(event.exception_type, "investigate_manually")
+
+        return AgentWorkItem(
+            id=event.id,
+            exception_type=event.exception_type,
+            severity=event.severity,
+            order_external_id=order_external_id,
+            suggested_action=suggested,
+            age=round(max((now - created_utc).total_seconds(), 0) / 3600, 1),
+        )
+
+    @staticmethod
+    def _encode_work_items_cursor(created_at: datetime, event_id: UUID) -> str:
+        payload = {
+            "v": 1,
+            "created_at": created_at.isoformat(),
+            "id": str(event_id),
+        }
+        raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+    @staticmethod
+    def _decode_work_items_cursor(cursor: str) -> tuple[datetime, UUID]:
+        try:
+            padding = "=" * (-len(cursor) % 4)
+            payload = json.loads(
+                base64.urlsafe_b64decode((cursor + padding).encode("ascii"))
+            )
+            if payload.get("v") != 1:
+                raise ValueError
+            return datetime.fromisoformat(payload["created_at"]), UUID(payload["id"])
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise ValueError("Invalid work-items cursor") from exc
+
+    @staticmethod
+    def _sqlite_datetime_key(value: datetime) -> str:
+        if value.microsecond:
+            return value.strftime("%Y-%m-%d %H:%M:%S.%f")
+        return value.strftime("%Y-%m-%d %H:%M:%S")
 
     async def _enrich_exception(
         self,

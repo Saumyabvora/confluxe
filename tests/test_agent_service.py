@@ -106,6 +106,44 @@ class TestAgentService:
             assert exc.suggested_action != ""
 
     @pytest.mark.asyncio
+    async def test_get_work_items_compact_payload(self, async_session, seeded_order):
+        service = AgentService(OrderService())
+        page = await service.get_work_items(async_session)
+
+        assert len(page.items) == 2
+        assert page.next_cursor is None
+
+        item = page.items[0]
+        assert item.order_external_id == "TEST-001"
+        assert item.suggested_action != ""
+        assert item.age >= 0
+        assert set(item.model_dump()) == {
+            "id",
+            "exception_type",
+            "severity",
+            "order_external_id",
+            "suggested_action",
+            "age",
+        }
+
+    @pytest.mark.asyncio
+    async def test_get_work_items_cursor_pagination(self, async_session, seeded_order):
+        service = AgentService(OrderService())
+
+        first_page = await service.get_work_items(async_session, limit=1)
+        assert len(first_page.items) == 1
+        assert first_page.next_cursor is not None
+
+        second_page = await service.get_work_items(
+            async_session,
+            limit=1,
+            cursor=first_page.next_cursor,
+        )
+        assert len(second_page.items) == 1
+        assert second_page.next_cursor is None
+        assert second_page.items[0].id != first_page.items[0].id
+
+    @pytest.mark.asyncio
     async def test_get_order_context(self, async_session, seeded_order):
         service = AgentService(OrderService())
         context = await service.get_order_context(async_session, seeded_order.id)
