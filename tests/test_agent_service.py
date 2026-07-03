@@ -11,10 +11,11 @@ from src.domain.enums import (
     ExceptionType,
     FulfillmentStatus,
     OrderStatus,
+    ProcessingStatus,
     Severity,
     SourceChannel,
 )
-from src.domain.models import OrderEvent, OrderLineItem, UnifiedOrder
+from src.domain.models import OrderEvent, OrderLineItem, RawIngest, UnifiedOrder
 from src.domain.service import OrderService
 
 
@@ -39,6 +40,17 @@ class TestAgentService:
             metadata_={"agent_flags": {"requires_review": True}},
         )
         async_session.add(order)
+        await async_session.flush()
+
+        raw_ingest = RawIngest(
+            order_id=order.id,
+            source_channel=SourceChannel.SHOPIFY,
+            raw_payload='{"id": "TEST-001"}',
+            content_type="application/json",
+            checksum="agent-service-checksum",
+            processing_status=ProcessingStatus.PROCESSED,
+        )
+        async_session.add(raw_ingest)
         await async_session.flush()
 
         # Add line item
@@ -76,7 +88,7 @@ class TestAgentService:
                 title="Line item total mismatch",
                 exception_type=ExceptionType.DATA_DISCREPANCY,
                 resolved=False,
-                metadata_={"adapter_name": "shopify"},
+                metadata_={"adapter_name": "shopify", "correlation_id": "corr-agent-service"},
             ),
             OrderEvent(
                 order_id=order.id,
@@ -105,6 +117,18 @@ class TestAgentService:
         for exc in exceptions:
             assert exc.suggested_action != ""
 
+        data_discrepancy = next(
+            exc for exc in exceptions if exc.exception_type == ExceptionType.DATA_DISCREPANCY
+        )
+        assert data_discrepancy.trace_context.correlation_id == "corr-agent-service"
+        assert data_discrepancy.trace_context.order_id == seeded_order.id
+        assert data_discrepancy.trace_context.event_id == data_discrepancy.id
+        assert data_discrepancy.trace_context.raw_ingest_id is not None
+        assert data_discrepancy.trace_context.source_channel == SourceChannel.SHOPIFY
+        assert data_discrepancy.trace_context.adapter_name == "shopify"
+        assert data_discrepancy.trace_context.external_order_id == "TEST-001"
+        assert data_discrepancy.trace_context.checksum == "agent-service-checksum"
+
     @pytest.mark.asyncio
     async def test_get_order_context(self, async_session, seeded_order):
         service = AgentService(OrderService())
@@ -114,6 +138,13 @@ class TestAgentService:
         assert context.order_id == seeded_order.id
         assert len(context.line_items) == 1
         assert len(context.event_timeline) == 3
+        assert context.trace_context.correlation_id == "corr-agent-service"
+        assert context.trace_context.order_id == seeded_order.id
+        assert context.trace_context.raw_ingest_id is not None
+        assert context.trace_context.source_channel == SourceChannel.SHOPIFY
+        assert context.trace_context.adapter_name == "shopify"
+        assert context.trace_context.external_order_id == "TEST-001"
+        assert context.trace_context.checksum == "agent-service-checksum"
         assert context.computed_metadata["exception_count"] == 3
         assert context.computed_metadata["has_data_discrepancies"] is True
 

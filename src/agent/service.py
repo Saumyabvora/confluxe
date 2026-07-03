@@ -13,6 +13,7 @@ from src.agent.schemas import (
     ExceptionSummary,
     OrderContextView,
     OrderSummary,
+    TraceContext,
 )
 from src.domain.enums import (
     ActionType,
@@ -118,6 +119,7 @@ class AgentService:
         ]
 
         # Raw ingests
+        ordered_raw_ingests = self._sort_raw_ingests(order.raw_ingests)
         raw_ingests = [
             {
                 "id": str(ri.id),
@@ -126,7 +128,7 @@ class AgentService:
                 "received_at": ri.received_at.isoformat() if ri.received_at else None,
                 "checksum": ri.checksum,
             }
-            for ri in order.raw_ingests
+            for ri in ordered_raw_ingests
         ]
 
         # Computed metadata
@@ -146,6 +148,8 @@ class AgentService:
             "event_count": len(order.events),
             "line_item_count": len(order.line_items),
         }
+        trace_event = self._select_trace_event(timeline)
+        trace_raw_ingest = ordered_raw_ingests[0] if ordered_raw_ingests else None
 
         return OrderContextView(
             order_id=order.id,
@@ -162,6 +166,11 @@ class AgentService:
             event_timeline=timeline_entries,
             raw_ingests=raw_ingests,
             open_exceptions=open_exceptions,
+            trace_context=self._build_trace_context(
+                event=trace_event,
+                order=order,
+                raw_ingest=trace_raw_ingest,
+            ),
             computed_metadata=computed,
         )
 
@@ -248,6 +257,7 @@ class AgentService:
         """Enrich a single exception event with order context."""
         order_summary = None
         raw_payload = None
+        trace_raw_ingest = None
         timeline = []
 
         if event.order_id:
@@ -282,8 +292,20 @@ class AgentService:
                     for e in sorted(order.events, key=lambda x: x.created_at)
                 ]
 
-                if order.raw_ingests:
-                    raw_payload = order.raw_ingests[0].raw_payload
+                ordered_raw_ingests = self._sort_raw_ingests(order.raw_ingests)
+                if ordered_raw_ingests:
+                    trace_raw_ingest = ordered_raw_ingests[0]
+                    raw_payload = trace_raw_ingest.raw_payload
+        else:
+            order = None
+
+        trace_context = self._build_trace_context(
+            event=event,
+            order=order,
+            raw_ingest=trace_raw_ingest,
+        )
+        if channel_filter and trace_context.source_channel != channel_filter:
+            return None
 
         suggested = SUGGESTED_ACTIONS.get(
             event.exception_type, ActionType.INVESTIGATE_MANUALLY
@@ -306,9 +328,68 @@ class AgentService:
             raw_payload=raw_payload,
             event_timeline=timeline,
             suggested_action=suggested,
+            trace_context=trace_context,
             computed_metadata={
                 "time_since_created_hours": round((now - created_utc).total_seconds() / 3600, 1),
                 "retry_count": (event.metadata_ or {}).get("retry_count", 0),
                 "is_retryable": suggested.startswith("retry"),
             },
+        )
+
+    def _build_trace_context(
+        self,
+        *,
+        event: OrderEvent | None = None,
+        order: UnifiedOrder | None = None,
+        raw_ingest: RawIngest | None = None,
+    ) -> TraceContext:
+        metadata = event.metadata_ if event and event.metadata_ else {}
+        source_channel = self._resolve_source_channel(metadata, order)
+
+        return TraceContext(
+            correlation_id=metadata.get("correlation_id"),
+            event_id=event.id if event else metadata.get("event_id"),
+            order_id=order.id if order else (event.order_id if event else metadata.get("order_id")),
+            raw_ingest_id=metadata.get("raw_ingest_id") or (raw_ingest.id if raw_ingest else None),
+            source_channel=source_channel,
+            adapter_name=metadata.get("adapter_name")
+            or (source_channel.value if source_channel else None),
+            external_order_id=(order.external_order_id if order else metadata.get("external_order_id")),
+            checksum=metadata.get("checksum") or (raw_ingest.checksum if raw_ingest else None),
+        )
+
+    def _resolve_source_channel(
+        self,
+        metadata: dict,
+        order: UnifiedOrder | None,
+    ) -> SourceChannel | None:
+        if order:
+            return order.source_channel
+
+        for key in ("source_channel", "adapter_name"):
+            value = metadata.get(key)
+            if value is None:
+                continue
+            try:
+                return SourceChannel(value)
+            except ValueError:
+                continue
+        return None
+
+    def _select_trace_event(self, events: list[OrderEvent]) -> OrderEvent | None:
+        if not events:
+            return None
+
+        for event in events:
+            if event.metadata_ and event.metadata_.get("correlation_id"):
+                return event
+        return events[-1]
+
+    def _sort_raw_ingests(self, raw_ingests: list[RawIngest]) -> list[RawIngest]:
+        return sorted(
+            raw_ingests,
+            key=lambda ri: (
+                ri.received_at or datetime.min.replace(tzinfo=timezone.utc),
+                str(ri.id),
+            ),
         )

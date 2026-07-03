@@ -54,6 +54,19 @@ class EventTimelineEntry(BaseModel):
     metadata: Optional[dict] = None
 
 
+class TraceContext(BaseModel):
+    """Stable trace fields agents can use to correlate payloads and events."""
+
+    correlation_id: Optional[str] = None
+    event_id: Optional[UUID] = None
+    order_id: Optional[UUID] = None
+    raw_ingest_id: Optional[UUID] = None
+    source_channel: Optional[SourceChannel] = None
+    adapter_name: Optional[str] = None
+    external_order_id: Optional[str] = None
+    checksum: Optional[str] = None
+
+
 class EnrichedExceptionView(BaseModel):
     """Full context for an exception -- everything an agent needs to act."""
     id: UUID
@@ -71,6 +84,7 @@ class EnrichedExceptionView(BaseModel):
     raw_payload: Optional[str] = None
     event_timeline: list[EventTimelineEntry] = []
     suggested_action: ActionType = ActionType.INVESTIGATE_MANUALLY
+    trace_context: TraceContext
     computed_metadata: dict = {}
 
 
@@ -91,6 +105,7 @@ class OrderContextView(BaseModel):
     event_timeline: list[EventTimelineEntry] = []
     raw_ingests: list[dict] = []
     open_exceptions: list[EnrichedExceptionView] = []
+    trace_context: TraceContext
     computed_metadata: dict = {}
 
 
