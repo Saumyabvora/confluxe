@@ -2,23 +2,23 @@
 
 ## 1. System Overview
 
-The Universal Order Ingestion Service normalizes orders from heterogeneous source systems (Shopify webhooks, Amazon SP-API notifications, legacy 3PL XML over FTP) into a single unified domain model backed by PostgreSQL. Every raw payload is preserved for forensic replay, every state transition is recorded as an immutable event, and every exception is enriched with context an AI agent can reason over. The system is built to be the single source of truth for order lifecycle data at Mosaic Wellness.
+The Universal Order Ingestion Service normalizes orders from heterogeneous source systems (Shopify webhooks, eBay order webhooks, Amazon SP-API notifications, legacy 3PL XML over FTP) into a single unified domain model backed by PostgreSQL. Every raw payload is preserved for forensic replay, every state transition is recorded as an immutable event, and every exception is enriched with context an AI agent can reason over. The system is built to be the single source of truth for order lifecycle data at Mosaic Wellness.
 
 ```
                          +------------------+
                          |  Source Systems   |
                          +------------------+
-                          /       |        \
-                         /        |         \
-          +-------------+  +-----------+  +-------------+
-          |   Shopify   |  |  Amazon   |  | Legacy 3PL  |
-          |  (webhook)  |  | (webhook) |  |  (FTP/XML)  |
-          +------+------+  +-----+-----+  +------+------+
-                 |               |                |
-          POST /webhooks   POST /webhooks   DirectoryPoller
-          /shopify/orders  /amazon/orders   (async loop)
-                 |               |                |
-                 v               v                v
+                         /       |       |       \
+                        /        |       |        \
+       +-------------+  +-----------+  +---------+  +-------------+
+       |   Shopify   |  |  Amazon   |  |  eBay   |  | Legacy 3PL  |
+       |  (webhook)  |  | (webhook) |  |(webhook)|  |  (FTP/XML)  |
+       +------+------+  +-----+-----+  +----+----+  +------+------+
+              |               |             |               |
+       POST /webhooks   POST /webhooks  POST /webhooks  DirectoryPoller
+       /shopify/orders  /amazon/orders  /ebay/orders   (async loop)
+              |               |             |               |
+              v               v             v               v
           +----------------------------------------------+
           |            Ingestion Engine                   |
           |                                              |
@@ -54,9 +54,9 @@ The Universal Order Ingestion Service normalizes orders from heterogeneous sourc
 
 ### 2.1 Adapter Pattern for Source Decoupling
 
-I chose the adapter pattern (`OrderAdapter` ABC) because every order source speaks a different language -- Shopify sends JSON webhooks with HMAC signatures, Amazon wraps orders in SP-API payloads, and the legacy 3PL drops XML files on an FTP server. Each adapter implements three methods: `validate_payload`, `transform`, and `acknowledge`. The ingestion engine calls the same interface regardless of source.
+I chose the adapter pattern (`OrderAdapter` ABC) because every order source speaks a different language -- Shopify sends JSON webhooks with HMAC signatures, eBay sends order webhooks that can arrive directly or inside simple wrapper payloads, Amazon wraps orders in SP-API payloads, and the legacy 3PL drops XML files on an FTP server. Each adapter implements three methods: `validate_payload`, `transform`, and `acknowledge`. The ingestion engine calls the same interface regardless of source.
 
-**Tradeoff:** Adding a new channel requires implementing a full adapter class rather than just a config entry. I accepted this because channel-specific validation logic (HMAC verification, XML schema checks) is complex enough that a declarative config approach would quickly become a leaky abstraction.
+**Tradeoff:** Adding a new channel requires implementing a full adapter class rather than just a config entry. I accepted this because channel-specific validation and normalization logic (HMAC verification, wrapper extraction, XML schema checks) is complex enough that a declarative config approach would quickly become a leaky abstraction.
 
 ### 2.2 Raw Payload Preservation (RawIngest)
 
@@ -92,7 +92,7 @@ I built retry logic as an in-process `with_retry` function using exponential bac
 
 **Data Safety:** Raw payloads are persisted in a separate database session that commits independently. If the main transaction (validation, transformation, order creation) rolls back, the raw bytes are still in the database for forensic analysis or manual replay.
 
-**Failure Isolation:** Each adapter is independent. A failure in the Shopify adapter does not affect Amazon or 3PL ingestion. The directory poller catches exceptions per-file and moves failed files to a `failed/` directory rather than halting the polling loop.
+**Failure Isolation:** Each adapter is independent. A failure in the Shopify adapter does not affect eBay, Amazon, or 3PL ingestion. The directory poller catches exceptions per-file and moves failed files to a `failed/` directory rather than halting the polling loop.
 
 ## 4. Agent-Ready Design Deep Dive
 
@@ -143,4 +143,4 @@ The philosophy is simple: give the agent everything it needs in a single API cal
 
 **Monitoring:** Instrument with OpenTelemetry, export to Datadog. Set up PagerDuty alerts for critical exceptions that remain unresolved past an SLA threshold. The `ExceptionSummary` endpoint already provides the aggregation; it just needs a scraper.
 
-**Webhook Delivery Verification:** Add a periodic job that compares Shopify's webhook delivery log with our `raw_ingests` table to detect silent delivery failures before Shopify deregisters the webhook.
+**Webhook Delivery Verification:** Add periodic jobs that compare marketplace webhook delivery logs with our `raw_ingests` table to detect silent delivery failures before upstream systems deregister or stop retrying webhooks.

@@ -1,6 +1,6 @@
 # Universal Order Ingestion Service
 
-Multi-source order ingestion service that normalizes orders from Shopify, Amazon, and legacy 3PL systems into a unified domain model. Includes an agent-ready query layer for AI-driven exception triage with enriched context, suggested actions, and resolution tracking.
+Multi-source order ingestion service that normalizes orders from Shopify, eBay, Amazon, and legacy 3PL systems into a unified domain model. Includes an agent-ready query layer for AI-driven exception triage with enriched context, suggested actions, and resolution tracking.
 
 ## Prerequisites
 
@@ -40,6 +40,7 @@ Response:
   "adapters": {
     "shopify": "active",
     "amazon": "stubbed",
+    "ebay": "active",
     "legacy_3pl": "stubbed"
   }
 }
@@ -61,13 +62,29 @@ Response:
 }
 ```
 
+### Send an eBay Webhook
+
+```bash
+curl -X POST http://localhost:8000/webhooks/ebay/orders \
+  -H "Content-Type: application/json" \
+  -d @fixtures/ebay_order.json
+```
+
+Response:
+```json
+{
+  "status": "accepted",
+  "order_id": "a1b2c3d4-..."
+}
+```
+
 ### List Orders
 
 ```bash
 # All orders
 curl http://localhost:8000/orders/
 
-# Filter by source channel
+# Filter by source channel: shopify, ebay, amazon, legacy_3pl
 curl "http://localhost:8000/orders/?source_channel=shopify"
 
 # Filter by status
@@ -92,7 +109,7 @@ curl "http://localhost:8000/agent/exceptions?severity=error"
 # Filter by exception type
 curl "http://localhost:8000/agent/exceptions?exception_type=rate_limit_hit"
 
-# Filter by source channel
+# Filter by source channel: shopify, ebay, amazon, legacy_3pl
 curl "http://localhost:8000/agent/exceptions?source_channel=shopify"
 ```
 
@@ -146,6 +163,7 @@ docker-compose exec app pytest -v
 │   ├── shopify_order.json
 │   ├── shopify_order_fulfilled.json
 │   ├── amazon_order.json
+│   ├── ebay_order.json
 │   └── legacy_3pl_order.xml
 ├── watch_dir/                  # FTP polling simulation
 │   ├── incoming/               # Drop XML files here
@@ -166,6 +184,10 @@ docker-compose exec app pytest -v
 │   │   │   ├── adapter.py      # SP-API adapter (stubbed transform)
 │   │   │   ├── transformer.py  # Amazon -> UnifiedOrder transform
 │   │   │   └── schemas.py      # Amazon order Pydantic models
+│   │   ├── ebay/
+│   │   │   ├── adapter.py      # Webhook validation and wrapper extraction
+│   │   │   ├── transformer.py  # eBay -> UnifiedOrder with confidence scoring
+│   │   │   └── schemas.py      # eBay order Pydantic models
 │   │   └── legacy_3pl/
 │   │       ├── adapter.py      # XML validation + parsing
 │   │       ├── transformer.py  # 3PL XML -> UnifiedOrder transform
@@ -186,7 +208,7 @@ docker-compose exec app pytest -v
 │   │   └── schemas.py          # Agent response models + SUGGESTED_ACTIONS mapping
 │   └── api/
 │       ├── health.py           # GET /health
-│       ├── webhooks.py         # POST /webhooks/shopify/orders, /webhooks/amazon/orders
+│       ├── webhooks.py         # POST /webhooks/shopify/orders, /webhooks/amazon/orders, /webhooks/ebay/orders
 │       ├── orders.py           # GET /orders/, GET /orders/{id}
 │       └── agent.py            # GET /agent/exceptions, /agent/summary, /agent/orders/{id}/context
 └── tests/
