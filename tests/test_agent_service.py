@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import pytest
 import pytest_asyncio
 
+from src.agent.schemas import SuggestedActionType
 from src.agent.service import AgentService
 from src.domain.enums import (
     EventSource,
@@ -103,7 +104,28 @@ class TestAgentService:
         # Should return only 2 unresolved exceptions
         assert len(exceptions) == 2
         for exc in exceptions:
-            assert exc.suggested_action != ""
+            action = exc.suggested_action
+            assert action.id
+            assert action.method == "POST"
+            assert action.endpoint.startswith("/agent/actions/")
+            assert action.idempotency_key == (
+                f"agent-action:{exc.id}:{action.action_type.value}"
+            )
+            assert action.payload_schema["required"] == [
+                "exception_id",
+                "idempotency_key",
+            ]
+
+        actions_by_type = {
+            exc.exception_type: exc.suggested_action.action_type
+            for exc in exceptions
+        }
+        assert actions_by_type[ExceptionType.DATA_DISCREPANCY] == (
+            SuggestedActionType.ESCALATE
+        )
+        assert actions_by_type[ExceptionType.TRANSFORMATION_ERROR] == (
+            SuggestedActionType.MARK_REVIEW
+        )
 
     @pytest.mark.asyncio
     async def test_get_order_context(self, async_session, seeded_order):
