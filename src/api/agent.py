@@ -1,9 +1,13 @@
-from uuid import UUID
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from src.agent.schemas import AgentWorkItemsPage, ResolveExceptionRequest
+from src.agent.schemas import (
+    AgentStandardWorkItemsPage,
+    AgentWorkItemsPage,
+    ResolveExceptionRequest,
+)
 from src.agent.service import AgentService
 from src.database import get_session
 from src.domain.enums import ExceptionType, Severity, SourceChannel
@@ -31,17 +35,25 @@ async def list_exceptions(
     )
 
 
-@router.get("/work-items", response_model=AgentWorkItemsPage)
+@router.get(
+    "/work-items",
+    response_model=AgentStandardWorkItemsPage | AgentWorkItemsPage,
+)
 async def list_work_items(
     session: AsyncSession = Depends(get_session),
     agent_service: AgentService = Depends(_get_agent_service),
-    view: Literal["compact"] = Query(default="compact"),
+    view: Literal["compact", "standard"] = Query(default="compact"),
     limit: int = Query(default=50, ge=1, le=200),
     cursor: str | None = None,
 ):
-    """List compact open-exception work items with cursor pagination."""
+    """List open-exception work items with cursor pagination."""
     try:
-        return await agent_service.get_work_items(session, limit=limit, cursor=cursor)
+        return await agent_service.get_work_items(
+            session,
+            limit=limit,
+            cursor=cursor,
+            view=view,
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

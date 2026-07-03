@@ -139,6 +139,32 @@ class TestAgentWithSeededData:
         assert "event_timeline" not in item
 
     @pytest.mark.asyncio
+    async def test_list_work_items_standard_with_data(self, client, seeded_data):
+        response = await client.get("/agent/work-items?view=standard")
+        assert response.status_code == 200
+        data = response.json()
+
+        assert set(data) == {"items", "next_cursor"}
+        assert data["next_cursor"] is None
+        assert len(data["items"]) == 2
+
+        item = data["items"][0]
+        assert set(item) == {
+            "id",
+            "exception_type",
+            "severity",
+            "order_external_id",
+            "suggested_action",
+            "age",
+            "order_summary",
+        }
+        assert item["order_summary"]["external_order_id"] == "AGENT-TEST-001"
+        assert item["order_summary"]["source_channel"] == "shopify"
+        assert "raw_data" not in item
+        assert "raw_payload" not in item
+        assert "event_timeline" not in item
+
+    @pytest.mark.asyncio
     async def test_list_work_items_cursor_pagination(self, client, seeded_data):
         first_response = await client.get("/agent/work-items", params={"limit": 1})
         assert first_response.status_code == 200

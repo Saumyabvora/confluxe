@@ -127,6 +127,30 @@ class TestAgentService:
         }
 
     @pytest.mark.asyncio
+    async def test_get_work_items_standard_adds_order_summary(
+        self, async_session, seeded_order
+    ):
+        service = AgentService(OrderService())
+        page = await service.get_work_items(async_session, view="standard")
+
+        assert len(page.items) == 2
+        assert page.next_cursor is None
+
+        item = page.items[0]
+        assert set(item.model_dump()) == {
+            "id",
+            "exception_type",
+            "severity",
+            "order_external_id",
+            "suggested_action",
+            "age",
+            "order_summary",
+        }
+        assert item.order_summary is not None
+        assert item.order_summary.external_order_id == "TEST-001"
+        assert item.order_summary.source_channel == SourceChannel.SHOPIFY
+
+    @pytest.mark.asyncio
     async def test_get_work_items_cursor_pagination(self, async_session, seeded_order):
         service = AgentService(OrderService())
 

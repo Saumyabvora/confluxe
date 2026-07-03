@@ -2,6 +2,7 @@ import base64
 import json
 import logging
 from datetime import datetime, timezone
+from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import String, and_, cast, func, or_, select
@@ -10,6 +11,8 @@ from sqlalchemy.orm import selectinload
 
 from src.agent.schemas import (
     SUGGESTED_ACTIONS,
+    AgentStandardWorkItem,
+    AgentStandardWorkItemsPage,
     AgentWorkItem,
     AgentWorkItemsPage,
     EnrichedExceptionView,
@@ -31,6 +34,8 @@ from src.domain.service import OrderService
 
 logger = logging.getLogger(__name__)
 
+WorkItemView = Literal["compact", "standard"]
+
 
 class AgentService:
     """Query layer for AI agent consumption -- enriched exceptions and order context."""
@@ -43,8 +48,9 @@ class AgentService:
         session: AsyncSession,
         limit: int = 50,
         cursor: str | None = None,
-    ) -> AgentWorkItemsPage:
-        """Return compact open-exception work items with cursor pagination."""
+        view: WorkItemView = "compact",
+    ) -> AgentWorkItemsPage | AgentStandardWorkItemsPage:
+        """Return open-exception work items with cursor pagination."""
         created_at_expr = OrderEvent.created_at
         cursor_created_at = None
         cursor_id = None
@@ -86,6 +92,14 @@ class AgentService:
             )
 
         now = datetime.now(timezone.utc)
+        if view == "standard":
+            return AgentStandardWorkItemsPage(
+                items=[
+                    self._build_standard_work_item(event, now) for event in page_events
+                ],
+                next_cursor=next_cursor,
+            )
+
         return AgentWorkItemsPage(
             items=[self._build_work_item(event, now) for event in page_events],
             next_cursor=next_cursor,
@@ -312,6 +326,31 @@ class AgentService:
             order_external_id=order_external_id,
             suggested_action=suggested,
             age=round(max((now - created_utc).total_seconds(), 0) / 3600, 1),
+        )
+
+    def _build_standard_work_item(
+        self, event: OrderEvent, now: datetime
+    ) -> AgentStandardWorkItem:
+        """Build a work item with the compact card and lightweight order summary."""
+        compact = self._build_work_item(event, now)
+        return AgentStandardWorkItem(
+            **compact.model_dump(),
+            order_summary=self._build_order_summary(event.order),
+        )
+
+    @staticmethod
+    def _build_order_summary(order: UnifiedOrder | None) -> OrderSummary | None:
+        if not order:
+            return None
+
+        return OrderSummary(
+            order_id=order.id,
+            external_order_id=order.external_order_id,
+            source_channel=order.source_channel,
+            status=order.status,
+            placed_at=order.placed_at,
+            total_amount=order.total_amount,
+            customer_email=order.customer_email,
         )
 
     @staticmethod

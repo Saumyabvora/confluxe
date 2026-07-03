@@ -84,10 +84,23 @@ class AgentWorkItem(BaseModel):
     age: float
 
 
+class AgentStandardWorkItem(AgentWorkItem):
+    """Work item card with lightweight order context."""
+
+    order_summary: Optional[OrderSummary]
+
+
 class AgentWorkItemsPage(BaseModel):
     """Cursor-paged work item list."""
 
     items: list[AgentWorkItem] = Field(default_factory=list)
+    next_cursor: Optional[str] = None
+
+
+class AgentStandardWorkItemsPage(BaseModel):
+    """Cursor-paged standard work item list."""
+
+    items: list[AgentStandardWorkItem] = Field(default_factory=list)
     next_cursor: Optional[str] = None
 
 
