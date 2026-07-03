@@ -174,7 +174,7 @@ docker-compose exec app pytest -v
 │   ├── ingestion/
 │   │   ├── engine.py           # Orchestration: raw -> dedup -> validate -> transform -> persist
 │   │   ├── rate_limiter.py     # Token bucket with adaptive sync
-│   │   └── retry.py            # Exponential backoff + jitter
+│   │   └── retry.py            # Exponential backoff + full jitter, per-attempt timeout
 │   ├── domain/
 │   │   ├── models.py           # SQLAlchemy models (UnifiedOrder, OrderEvent, RawIngest)
 │   │   ├── enums.py            # SourceChannel, OrderStatus, EventType, ExceptionType, etc.

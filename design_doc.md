@@ -86,7 +86,7 @@ I built retry logic as an in-process `with_retry` function using exponential bac
 
 **Rate Limiting:** The `TokenBucketRateLimiter` implements a lazy-refill token bucket. The `AdaptiveTokenBucket` subclass adds `sync_tokens()`, which is called after every Shopify API response to align the local token count with the server's reported remaining capacity. This prevents clock drift between our bucket and Shopify's actual limits.
 
-**Retries:** The `with_retry` utility implements exponential backoff with random jitter (`base_delay * 2^attempt + uniform(0, 1)`), capped at `max_delay`. Both a functional API and a `@retryable` decorator form are available. Callbacks fire on each retry and on exhaustion.
+**Retries:** The `with_retry` utility implements exponential backoff with full jitter (AWS-style): the backoff window grows as `min(base_delay * 2^attempt, max_delay)` and each delay is drawn uniformly from `uniform(0, window)`, spreading retries across the window to avoid a synchronized thundering herd. An optional `per_attempt_timeout` bounds each individual attempt via `asyncio.wait_for`; a timed-out attempt raises `asyncio.TimeoutError` and is retried like any other retryable exception. Both a functional API and a `@retryable` decorator form are available. Callbacks fire on each retry and on exhaustion.
 
 **Idempotency:** Every raw payload is SHA-256 checksummed before persistence. The `raw_ingests.checksum` column has a unique constraint. Duplicate payloads are rejected with `DuplicateIngestError` before any transformation occurs, preventing double-processing of replayed webhooks.
 
