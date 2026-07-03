@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from src.domain.enums import (
+    ActionType,
     EventSource,
     EventType,
     ExceptionType,
@@ -16,14 +17,14 @@ from src.domain.enums import (
 
 
 # Suggested actions mapping
-SUGGESTED_ACTIONS: dict[ExceptionType, str] = {
-    ExceptionType.RATE_LIMIT_HIT: "retry_with_backoff",
-    ExceptionType.VALIDATION_ERROR: "flag_for_manual_review",
-    ExceptionType.TRANSFORMATION_ERROR: "flag_for_manual_review",
-    ExceptionType.DATA_DISCREPANCY: "compare_source_and_unified_data",
-    ExceptionType.FULFILLMENT_FAILURE: "retry_fulfillment_sync",
-    ExceptionType.HANDOFF_FAILURE: "retry_handoff",
-    ExceptionType.SOURCE_UNREACHABLE: "retry_with_backoff",
+SUGGESTED_ACTIONS: dict[ExceptionType, ActionType] = {
+    ExceptionType.RATE_LIMIT_HIT: ActionType.RETRY_WITH_BACKOFF,
+    ExceptionType.VALIDATION_ERROR: ActionType.FLAG_FOR_MANUAL_REVIEW,
+    ExceptionType.TRANSFORMATION_ERROR: ActionType.FLAG_FOR_MANUAL_REVIEW,
+    ExceptionType.DATA_DISCREPANCY: ActionType.COMPARE_SOURCE_AND_UNIFIED_DATA,
+    ExceptionType.FULFILLMENT_FAILURE: ActionType.RETRY_FULFILLMENT_SYNC,
+    ExceptionType.HANDOFF_FAILURE: ActionType.RETRY_HANDOFF,
+    ExceptionType.SOURCE_UNREACHABLE: ActionType.RETRY_WITH_BACKOFF,
 }
 
 
@@ -69,7 +70,7 @@ class EnrichedExceptionView(BaseModel):
     order_summary: Optional[OrderSummary] = None
     raw_payload: Optional[str] = None
     event_timeline: list[EventTimelineEntry] = []
-    suggested_action: str = ""
+    suggested_action: ActionType = ActionType.INVESTIGATE_MANUALLY
     computed_metadata: dict = {}
 
 

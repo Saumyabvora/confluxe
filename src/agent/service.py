@@ -15,6 +15,7 @@ from src.agent.schemas import (
     OrderSummary,
 )
 from src.domain.enums import (
+    ActionType,
     EventType,
     ExceptionType,
     OrderStatus,
@@ -284,7 +285,9 @@ class AgentService:
                 if order.raw_ingests:
                     raw_payload = order.raw_ingests[0].raw_payload
 
-        suggested = SUGGESTED_ACTIONS.get(event.exception_type, "investigate_manually")
+        suggested = SUGGESTED_ACTIONS.get(
+            event.exception_type, ActionType.INVESTIGATE_MANUALLY
+        )
 
         now = datetime.now(timezone.utc)
         created_utc = event.created_at.replace(tzinfo=timezone.utc) if event.created_at.tzinfo is None else event.created_at
