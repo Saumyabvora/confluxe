@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
@@ -36,6 +36,7 @@ class TestAgentWithSeededData:
     async def seeded_data(self, session_factory):
         """Seed an order with exceptions directly in the DB."""
         async with session_factory() as session:
+            now = datetime.now(timezone.utc)
             order = UnifiedOrder(
                 id=uuid.uuid4(),
                 external_order_id="AGENT-TEST-001",
@@ -49,7 +50,7 @@ class TestAgentWithSeededData:
                 tax_amount=337.50,
                 shipping_amount=162.50,
                 discount_amount=0,
-                placed_at=datetime.now(timezone.utc),
+                placed_at=now,
                 metadata_={"agent_flags": {"requires_review": True}},
             )
             session.add(order)
@@ -75,14 +76,34 @@ class TestAgentWithSeededData:
                 severity=Severity.ERROR,
                 title="Line item total mismatch",
                 exception_type=ExceptionType.DATA_DISCREPANCY,
+                raw_data={"source_total": 4500, "unified_total": 5000},
                 resolved=False,
+                created_at=now - timedelta(minutes=10),
                 metadata_={"adapter_name": "shopify"},
             )
             session.add(exc_event)
+
+            newer_exc_event = OrderEvent(
+                order_id=order.id,
+                event_type=EventType.TRANSFORMATION_FAILED,
+                source=EventSource.SYSTEM,
+                severity=Severity.WARNING,
+                title="Transformation failed",
+                exception_type=ExceptionType.TRANSFORMATION_ERROR,
+                raw_data={"payload_fragment": "do not include"},
+                resolved=False,
+                created_at=now,
+                metadata_={"adapter_name": "shopify"},
+            )
+            session.add(newer_exc_event)
             await session.flush()
 
             await session.commit()
-            return {"order_id": order.id, "exception_id": exc_event.id}
+            return {
+                "order_id": order.id,
+                "exception_id": exc_event.id,
+                "newer_exception_id": newer_exc_event.id,
+            }
 
     @pytest.mark.asyncio
     async def test_list_exceptions_with_data(self, client, seeded_data):
@@ -90,6 +111,61 @@ class TestAgentWithSeededData:
         assert response.status_code == 200
         exceptions = response.json()
         assert len(exceptions) >= 1
+
+    @pytest.mark.asyncio
+    async def test_list_work_items_compact_with_data(self, client, seeded_data):
+        response = await client.get("/agent/work-items?view=compact")
+        assert response.status_code == 200
+        data = response.json()
+
+        assert set(data) == {"items", "next_cursor"}
+        assert data["next_cursor"] is None
+        assert len(data["items"]) == 2
+
+        item = data["items"][0]
+        assert set(item) == {
+            "id",
+            "exception_type",
+            "severity",
+            "order_external_id",
+            "suggested_action",
+            "age",
+        }
+        assert item["order_external_id"] == "AGENT-TEST-001"
+        assert item["suggested_action"] != ""
+        assert item["age"] >= 0
+        assert "raw_data" not in item
+        assert "raw_payload" not in item
+        assert "event_timeline" not in item
+
+    @pytest.mark.asyncio
+    async def test_list_work_items_cursor_pagination(self, client, seeded_data):
+        first_response = await client.get("/agent/work-items", params={"limit": 1})
+        assert first_response.status_code == 200
+        first_page = first_response.json()
+
+        assert len(first_page["items"]) == 1
+        assert first_page["next_cursor"] is not None
+
+        second_response = await client.get(
+            "/agent/work-items",
+            params={"limit": 1, "cursor": first_page["next_cursor"]},
+        )
+        assert second_response.status_code == 200
+        second_page = second_response.json()
+
+        assert len(second_page["items"]) == 1
+        assert second_page["next_cursor"] is None
+        assert second_page["items"][0]["id"] != first_page["items"][0]["id"]
+
+    @pytest.mark.asyncio
+    async def test_list_work_items_rejects_invalid_cursor(self, client, seeded_data):
+        response = await client.get(
+            "/agent/work-items",
+            params={"cursor": "not-a-valid-cursor"},
+        )
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Invalid work-items cursor"
 
     @pytest.mark.asyncio
     async def test_get_order_context(self, client, seeded_data):
