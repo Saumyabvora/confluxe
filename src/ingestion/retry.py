@@ -16,19 +16,26 @@ async def with_retry(
     max_attempts: int = 5,
     base_delay: float = 1.0,
     max_delay: float = 60.0,
+    per_attempt_timeout: Optional[float] = None,
     retryable_exceptions: tuple[type[Exception], ...] = (Exception,),
     on_retry: Optional[Callable[[int, Exception], Awaitable[None]]] = None,
     on_exhausted: Optional[Callable[[Exception], Awaitable[None]]] = None,
 ) -> T:
     """
-    Retry an async operation with exponential backoff and jitter.
+    Retry an async operation with exponential backoff and full jitter.
 
     coro_factory must return a NEW coroutine each call — a coroutine object
     cannot be awaited twice.
+
+    If per_attempt_timeout is set, each individual attempt is bounded by that
+    many seconds; a timed-out attempt raises asyncio.TimeoutError, which is
+    retried like any other retryable exception.
     """
     last_exception: Exception | None = None
     for attempt in range(max_attempts):
         try:
+            if per_attempt_timeout is not None:
+                return await asyncio.wait_for(coro_factory(), per_attempt_timeout)
             return await coro_factory()
         except retryable_exceptions as e:
             last_exception = e
@@ -39,10 +46,10 @@ async def with_retry(
                 if on_exhausted:
                     await on_exhausted(e)
                 raise
-            delay = min(
-                base_delay * (2 ** attempt) + random.uniform(0, 1.0),
-                max_delay,
-            )
+            # Full jitter (AWS "Exponential Backoff And Jitter"): spread retries
+            # across the window to avoid a synchronized thundering herd.
+            backoff = base_delay * (2 ** attempt)
+            delay = random.uniform(0, backoff)
             logger.warning(
                 "Retry %d/%d after %.2fs: %s",
                 attempt + 1,
@@ -61,6 +68,7 @@ def retryable(
     max_attempts: int = 5,
     base_delay: float = 1.0,
     max_delay: float = 60.0,
+    per_attempt_timeout: Optional[float] = None,
     retryable_exceptions: tuple[type[Exception], ...] = (Exception,),
 ):
     """Decorator form of with_retry."""
@@ -73,6 +81,7 @@ def retryable(
                 max_attempts=max_attempts,
                 base_delay=base_delay,
                 max_delay=max_delay,
+                per_attempt_timeout=per_attempt_timeout,
                 retryable_exceptions=retryable_exceptions,
             )
         return wrapper
