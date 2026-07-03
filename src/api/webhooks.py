@@ -79,3 +79,32 @@ async def amazon_webhook(
     await session.commit()
 
     return {"status": "accepted", "message": "Amazon adapter is stubbed — raw payload stored"}
+
+
+@router.post("/ebay/orders", status_code=200)
+async def ebay_webhook(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    engine: IngestionEngine = Depends(get_engine),
+):
+    """Receive eBay order webhooks."""
+    raw_body = await request.body()
+    headers = dict(request.headers)
+
+    try:
+        order = await engine.ingest(
+            session=session,
+            source_channel="ebay",
+            raw_payload=raw_body,
+            content_type="application/json",
+            headers=headers,
+        )
+        return {"status": "accepted", "order_id": str(order.id)}
+    except DuplicateIngestError:
+        return {"status": "duplicate", "message": "Payload already processed"}
+    except ValidationError as e:
+        logger.warning("eBay validation failed: %s", e)
+        return {"status": "validation_failed", "message": str(e)}
+    except Exception:
+        logger.exception("eBay webhook processing failed")
+        return {"status": "accepted_with_errors", "message": "Stored for retry"}

@@ -93,6 +93,16 @@ def amazon_payload_dict() -> dict:
 
 
 @pytest.fixture
+def ebay_payload() -> bytes:
+    return (FIXTURES_DIR / "ebay_order.json").read_bytes()
+
+
+@pytest.fixture
+def ebay_payload_dict() -> dict:
+    return json.loads((FIXTURES_DIR / "ebay_order.json").read_text())
+
+
+@pytest.fixture
 def legacy_3pl_payload() -> bytes:
     return (FIXTURES_DIR / "legacy_3pl_order.xml").read_bytes()
 
@@ -105,6 +115,7 @@ def legacy_3pl_payload() -> bytes:
 @pytest_asyncio.fixture
 async def test_app(async_engine, session_factory):
     """A FastAPI app wired to in-memory SQLite with all services attached."""
+    from src.adapters.ebay.adapter import EbayAdapter
     from src.adapters.shopify.adapter import ShopifyAdapter
     from src.agent.service import AgentService
     from src.api.agent import router as agent_router
@@ -124,7 +135,9 @@ async def test_app(async_engine, session_factory):
 
     settings = Settings(SHOPIFY_WEBHOOK_SECRET="")
     shopify_adapter = ShopifyAdapter(settings)
+    ebay_adapter = EbayAdapter()
     engine.register_adapter(shopify_adapter)
+    engine.register_adapter(ebay_adapter)
 
     app.state.engine = engine
     app.state.order_service = order_service

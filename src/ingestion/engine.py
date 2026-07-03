@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 _EVENT_SOURCE_MAP = {
     "shopify": EventSource.SHOPIFY_WEBHOOK,
     "amazon": EventSource.AMAZON_WEBHOOK,
+    "ebay": EventSource.EBAY_WEBHOOK,
     "legacy_3pl": EventSource.LEGACY_3PL_POLL,
 }
 

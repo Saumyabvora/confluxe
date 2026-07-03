@@ -6,6 +6,7 @@ class SourceChannel(str, Enum):
 
     SHOPIFY = "shopify"
     AMAZON = "amazon"
+    EBAY = "ebay"
     LEGACY_3PL = "legacy_3pl"
 
 
@@ -58,6 +59,7 @@ class EventSource(str, Enum):
     SYSTEM = "system"
     SHOPIFY_WEBHOOK = "shopify_webhook"
     AMAZON_WEBHOOK = "amazon_webhook"
+    EBAY_WEBHOOK = "ebay_webhook"
     LEGACY_3PL_POLL = "legacy_3pl_poll"
     AGENT = "agent"
     MANUAL = "manual"

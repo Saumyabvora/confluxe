@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi import FastAPI
 
 from src.adapters.amazon.adapter import AmazonAdapter
+from src.adapters.ebay.adapter import EbayAdapter
 from src.adapters.legacy_3pl.adapter import Legacy3PLAdapter
 from src.adapters.legacy_3pl.poller import DirectoryPoller
 from src.adapters.shopify.adapter import ShopifyAdapter
@@ -42,10 +43,12 @@ async def lifespan(app: FastAPI):
     # Adapters
     shopify_adapter = ShopifyAdapter(settings)
     amazon_adapter = AmazonAdapter()
+    ebay_adapter = EbayAdapter()
     legacy_3pl_adapter = Legacy3PLAdapter()
 
     ingestion_engine.register_adapter(shopify_adapter)
     ingestion_engine.register_adapter(amazon_adapter)
+    ingestion_engine.register_adapter(ebay_adapter)
     ingestion_engine.register_adapter(legacy_3pl_adapter)
 
     # Shopify API client with rate limiting
