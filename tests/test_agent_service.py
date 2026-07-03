@@ -104,6 +104,17 @@ class TestAgentService:
         assert len(exceptions) == 2
         for exc in exceptions:
             assert exc.suggested_action != ""
+            assert exc.next_step_hints
+
+        by_type = {exc.exception_type: exc for exc in exceptions}
+        assert (
+            "Compare source totals, line items, and the unified order values."
+            in by_type[ExceptionType.DATA_DISCREPANCY].next_step_hints
+        )
+        assert (
+            "Inspect transformation metadata and the original raw payload."
+            in by_type[ExceptionType.TRANSFORMATION_ERROR].next_step_hints
+        )
 
     @pytest.mark.asyncio
     async def test_get_order_context(self, async_session, seeded_order):
@@ -116,6 +127,12 @@ class TestAgentService:
         assert len(context.event_timeline) == 3
         assert context.computed_metadata["exception_count"] == 3
         assert context.computed_metadata["has_data_discrepancies"] is True
+        assert context.next_step_hints
+        assert (
+            "Resolve open exceptions before moving the order out of requires_review."
+            in context.next_step_hints
+        )
+        assert all(exc.next_step_hints for exc in context.open_exceptions)
 
     @pytest.mark.asyncio
     async def test_resolve_exception(self, async_session, seeded_order):

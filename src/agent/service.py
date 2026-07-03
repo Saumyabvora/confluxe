@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.agent.schemas import (
+    NEXT_STEP_HINTS,
     SUGGESTED_ACTIONS,
     EnrichedExceptionView,
     EventTimelineEntry,
@@ -100,6 +101,10 @@ class AgentService:
             if e.exception_type and not e.resolved
         ]
         open_exceptions = [e for e in open_exceptions if e]
+        next_step_hints = self._order_context_next_step_hints(
+            order,
+            open_exceptions,
+        )
 
         # Line items as dicts
         line_items = [
@@ -161,6 +166,7 @@ class AgentService:
             event_timeline=timeline_entries,
             raw_ingests=raw_ingests,
             open_exceptions=open_exceptions,
+            next_step_hints=next_step_hints,
             computed_metadata=computed,
         )
 
@@ -285,6 +291,7 @@ class AgentService:
                     raw_payload = order.raw_ingests[0].raw_payload
 
         suggested = SUGGESTED_ACTIONS.get(event.exception_type, "investigate_manually")
+        next_step_hints = self._exception_next_step_hints(event, suggested)
 
         now = datetime.now(timezone.utc)
         created_utc = event.created_at.replace(tzinfo=timezone.utc) if event.created_at.tzinfo is None else event.created_at
@@ -303,9 +310,92 @@ class AgentService:
             raw_payload=raw_payload,
             event_timeline=timeline,
             suggested_action=suggested,
+            next_step_hints=next_step_hints,
             computed_metadata={
                 "time_since_created_hours": round((now - created_utc).total_seconds() / 3600, 1),
                 "retry_count": (event.metadata_ or {}).get("retry_count", 0),
                 "is_retryable": suggested.startswith("retry"),
             },
         )
+
+    def _exception_next_step_hints(
+        self,
+        event: OrderEvent,
+        suggested_action: str,
+    ) -> list[str]:
+        """Return concrete next steps for a single exception event."""
+        if event.resolved:
+            return [
+                "Review resolution notes before reopening or taking further action.",
+            ]
+
+        hints = list(
+            NEXT_STEP_HINTS.get(
+                event.exception_type,
+                [
+                    "Inspect the event timeline and raw ingest metadata.",
+                    "Decide whether to retry, correct data, or escalate manually.",
+                ],
+            )
+        )
+
+        metadata = event.metadata_ or {}
+        retry_count = metadata.get("retry_count")
+        if suggested_action.startswith("retry"):
+            if retry_count:
+                hints.insert(
+                    1,
+                    f"Review retry_count={retry_count} before scheduling another retry.",
+                )
+            else:
+                hints.insert(
+                    1,
+                    "Confirm no retry is already scheduled before starting one.",
+                )
+
+        if event.event_type == EventType.RETRY_EXHAUSTED:
+            hints.append("Escalate because automated retries are exhausted.")
+        if event.severity == Severity.CRITICAL:
+            hints.insert(0, "Escalate immediately because severity is critical.")
+
+        hints.append("Resolve the exception only after action and evidence are recorded.")
+        return self._dedupe_hints(hints)
+
+    def _order_context_next_step_hints(
+        self,
+        order: UnifiedOrder,
+        open_exceptions: list[EnrichedExceptionView],
+    ) -> list[str]:
+        """Aggregate actionable hints from order state and open exceptions."""
+        hints: list[str] = []
+
+        for exception in open_exceptions:
+            hints.extend(exception.next_step_hints)
+
+        if open_exceptions and order.status == OrderStatus.REQUIRES_REVIEW:
+            hints.append(
+                "Resolve open exceptions before moving the order out of requires_review."
+            )
+        elif open_exceptions and order.status == OrderStatus.FAILED:
+            hints.append(
+                "Resolve or escalate open exceptions before retrying failed processing."
+            )
+        elif not open_exceptions and order.status == OrderStatus.REQUIRES_REVIEW:
+            hints.append(
+                "Inspect the event timeline to identify why the order requires review."
+            )
+        elif not open_exceptions and order.status == OrderStatus.FAILED:
+            hints.append("Inspect the latest error event before deciding on a retry.")
+
+        return self._dedupe_hints(hints)
+
+    @staticmethod
+    def _dedupe_hints(hints: list[str]) -> list[str]:
+        deduped = []
+        seen = set()
+        for hint in hints:
+            if hint in seen:
+                continue
+            seen.add(hint)
+            deduped.append(hint)
+        return deduped

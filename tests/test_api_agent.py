@@ -90,6 +90,11 @@ class TestAgentWithSeededData:
         assert response.status_code == 200
         exceptions = response.json()
         assert len(exceptions) >= 1
+        assert exceptions[0]["next_step_hints"]
+        assert (
+            "Compare source totals, line items, and the unified order values."
+            in exceptions[0]["next_step_hints"]
+        )
 
     @pytest.mark.asyncio
     async def test_get_order_context(self, client, seeded_data):
@@ -100,6 +105,8 @@ class TestAgentWithSeededData:
         assert data["order_id"] == order_id
         assert len(data["line_items"]) == 1
         assert len(data["event_timeline"]) >= 1
+        assert data["next_step_hints"]
+        assert data["open_exceptions"][0]["next_step_hints"]
 
     @pytest.mark.asyncio
     async def test_get_order_context_not_found(self, client):

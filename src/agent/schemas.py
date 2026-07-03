@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from src.domain.enums import (
     EventSource,
@@ -24,6 +24,45 @@ SUGGESTED_ACTIONS: dict[ExceptionType, str] = {
     ExceptionType.FULFILLMENT_FAILURE: "retry_fulfillment_sync",
     ExceptionType.HANDOFF_FAILURE: "retry_handoff",
     ExceptionType.SOURCE_UNREACHABLE: "retry_with_backoff",
+}
+
+
+NEXT_STEP_HINTS: dict[ExceptionType, list[str]] = {
+    ExceptionType.RATE_LIMIT_HIT: [
+        "Check retry history before scheduling another attempt.",
+        "Schedule the next retry with backoff after the rate limit window.",
+        "Escalate if retries are exhausted or throttling persists.",
+    ],
+    ExceptionType.VALIDATION_ERROR: [
+        "Inspect validation errors against the original raw payload.",
+        "Confirm whether the source payload is malformed or the adapter schema is stale.",
+        "Send the order to manual review if required source data is missing.",
+    ],
+    ExceptionType.TRANSFORMATION_ERROR: [
+        "Inspect transformation metadata and the original raw payload.",
+        "Check adapter mapping for missing or incompatible source fields.",
+        "Replay the raw ingest after correcting the mapping or payload.",
+    ],
+    ExceptionType.DATA_DISCREPANCY: [
+        "Compare source totals, line items, and the unified order values.",
+        "Decide which source of truth should update the order record.",
+        "Record the chosen correction before resolving the discrepancy.",
+    ],
+    ExceptionType.FULFILLMENT_FAILURE: [
+        "Check fulfillment status for each line item.",
+        "Retry fulfillment sync after confirming the downstream service is available.",
+        "Escalate to operations if fulfillment state cannot be reconciled.",
+    ],
+    ExceptionType.HANDOFF_FAILURE: [
+        "Confirm the downstream handoff target and credentials are healthy.",
+        "Retry the handoff with the current unified order payload.",
+        "Escalate if the downstream system continues rejecting the order.",
+    ],
+    ExceptionType.SOURCE_UNREACHABLE: [
+        "Verify the source system status and adapter connectivity.",
+        "Retry ingestion after connectivity recovers.",
+        "Escalate if the source remains unreachable past the retry window.",
+    ],
 }
 
 
@@ -70,6 +109,7 @@ class EnrichedExceptionView(BaseModel):
     raw_payload: Optional[str] = None
     event_timeline: list[EventTimelineEntry] = []
     suggested_action: str = ""
+    next_step_hints: list[str] = Field(default_factory=list)
     computed_metadata: dict = {}
 
 
@@ -90,6 +130,7 @@ class OrderContextView(BaseModel):
     event_timeline: list[EventTimelineEntry] = []
     raw_ingests: list[dict] = []
     open_exceptions: list[EnrichedExceptionView] = []
+    next_step_hints: list[str] = Field(default_factory=list)
     computed_metadata: dict = {}
 
 
