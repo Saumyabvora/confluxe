@@ -31,13 +31,17 @@ async def with_retry(
     many seconds; a timed-out attempt raises asyncio.TimeoutError, which is
     retried like any other retryable exception.
     """
+    if per_attempt_timeout is not None:
+        caught_exceptions = retryable_exceptions + (asyncio.TimeoutError,)
+    else:
+        caught_exceptions = retryable_exceptions
     last_exception: Exception | None = None
     for attempt in range(max_attempts):
         try:
             if per_attempt_timeout is not None:
                 return await asyncio.wait_for(coro_factory(), per_attempt_timeout)
             return await coro_factory()
-        except retryable_exceptions as e:
+        except caught_exceptions as e:
             last_exception = e
             if attempt == max_attempts - 1:
                 logger.error(
@@ -48,7 +52,7 @@ async def with_retry(
                 raise
             # Full jitter (AWS "Exponential Backoff And Jitter"): spread retries
             # across the window to avoid a synchronized thundering herd.
-            backoff = base_delay * (2 ** attempt)
+            backoff = min(base_delay * (2 ** attempt), max_delay)
             delay = random.uniform(0, backoff)
             logger.warning(
                 "Retry %d/%d after %.2fs: %s",
