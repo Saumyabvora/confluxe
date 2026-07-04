@@ -8,6 +8,8 @@ from src.agent.schemas import (
     AgentFullWorkItemsPage,
     AgentStandardWorkItemsPage,
     AgentWorkItemsPage,
+    ContextSection,
+    OrderContextV2View,
     ResolveExceptionRequest,
     SuggestedActionType,
 )
@@ -16,11 +18,13 @@ from src.agent.service import (
     AgentActionInvalid,
     AgentActionNotFound,
     AgentService,
+    CONTEXT_V2_SECTION_ORDER,
 )
 from src.database import get_session
 from src.domain.enums import ExceptionType, Severity, SourceChannel
 
 router = APIRouter(prefix="/agent", tags=["agent"])
+VALID_CONTEXT_V2_SECTIONS = {section.value for section in ContextSection}
 
 
 def _get_agent_service(request: Request) -> AgentService:
@@ -76,6 +80,35 @@ async def get_order_context(
 ):
     """Return complete order context for agent reasoning."""
     context = await agent_service.get_order_context(session, order_id)
+    if not context:
+        raise HTTPException(status_code=404, detail="Order not found")
+    return context
+
+
+@router.get(
+    "/orders/{order_id}/context-v2",
+    response_model=OrderContextV2View,
+    response_model_exclude_none=True,
+)
+async def get_order_context_v2(
+    order_id: UUID,
+    session: AsyncSession = Depends(get_session),
+    agent_service: AgentService = Depends(_get_agent_service),
+    sections: str = Query(
+        default=",".join(section.value for section in CONTEXT_V2_SECTION_ORDER)
+    ),
+):
+    """Return sectioned, redacted order context for agent reasoning."""
+    try:
+        requested_sections = _parse_context_v2_sections(sections)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    context = await agent_service.get_order_context_v2(
+        session,
+        order_id,
+        requested_sections,
+    )
     if not context:
         raise HTTPException(status_code=404, detail="Order not found")
     return context
@@ -166,3 +199,19 @@ async def exception_summary(
 ):
     """Return aggregate exception counts grouped by severity, type, and channel."""
     return await agent_service.get_summary(session)
+
+
+def _parse_context_v2_sections(sections: str) -> set[ContextSection]:
+    raw_sections = [section.strip() for section in sections.split(",") if section.strip()]
+    if not raw_sections:
+        raise ValueError("sections must include at least one context-v2 section")
+
+    invalid = sorted(set(raw_sections) - VALID_CONTEXT_V2_SECTIONS)
+    if invalid:
+        valid = ", ".join(sorted(VALID_CONTEXT_V2_SECTIONS))
+        raise ValueError(
+            f"Invalid context-v2 sections: {', '.join(invalid)}. "
+            f"Valid sections: {valid}"
+        )
+
+    return {ContextSection(section) for section in raw_sections}

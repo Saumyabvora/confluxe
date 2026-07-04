@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 from enum import Enum
-from typing import Optional
+from typing import Any, Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -82,6 +82,16 @@ class ActionRisk(str, Enum):
     LOW = "low"
     MEDIUM = "medium"
     HIGH = "high"
+
+
+class ContextSection(str, Enum):
+    """Named sections supported by the versioned order context endpoint."""
+
+    SUMMARY = "summary"
+    TIMELINE = "timeline"
+    EXCEPTIONS = "exceptions"
+    RAW = "raw"
+    DIFF = "diff"
 
 
 class SuggestedAction(BaseModel):
@@ -245,6 +255,76 @@ class OrderContextView(BaseModel):
     event_timeline: list[EventTimelineEntry] = []
     raw_ingests: list[dict] = []
     open_exceptions: list[EnrichedExceptionView] = []
+    trace_context: TraceContext
+    next_step_hints: list[str] = Field(default_factory=list)
+    computed_metadata: dict = {}
+
+
+class RedactionSummary(BaseModel):
+    """PII handling metadata for context-v2 responses."""
+
+    enabled: bool = True
+    fields: list[str] = Field(default_factory=list)
+
+
+class OrderContextV2Summary(BaseModel):
+    """Redacted order summary for context-v2."""
+
+    order_id: UUID
+    external_order_id: str
+    source_channel: SourceChannel
+    status: OrderStatus
+    customer_email: Optional[str] = None
+    customer_name: Optional[str] = None
+    currency: str
+    total_amount: Decimal
+    placed_at: datetime
+    metadata: Optional[dict] = None
+
+
+class RawIngestDigest(BaseModel):
+    """Raw ingest metadata without exposing the full payload."""
+
+    id: UUID
+    source_channel: SourceChannel
+    content_type: str
+    processing_status: str
+    received_at: Optional[datetime] = None
+    checksum: str
+    payload_sha256: str
+    payload_bytes: int
+    redacted_preview: Optional[str] = None
+    preview_truncated: bool = False
+
+
+class OrderContextDiffEntry(BaseModel):
+    """Comparison between source payload values and normalized order fields."""
+
+    field: str
+    source_path: Optional[str] = None
+    source_value: Any = None
+    normalized_value: Any = None
+    status: Literal[
+        "matched",
+        "different",
+        "missing_source",
+        "missing_normalized",
+        "unavailable",
+    ]
+    detail: Optional[str] = None
+
+
+class OrderContextV2View(BaseModel):
+    """Sectioned, redacted order context for agent reasoning."""
+
+    order_id: UUID
+    sections: list[ContextSection]
+    redaction: RedactionSummary
+    summary: Optional[OrderContextV2Summary] = None
+    timeline: Optional[list[EventTimelineEntry]] = None
+    exceptions: Optional[list[EnrichedExceptionView]] = None
+    raw: Optional[list[RawIngestDigest]] = None
+    diff: Optional[list[OrderContextDiffEntry]] = None
     trace_context: TraceContext
     next_step_hints: list[str] = Field(default_factory=list)
     computed_metadata: dict = {}

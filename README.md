@@ -138,6 +138,14 @@ curl http://localhost:8000/agent/orders/{order_id}/context
 
 Returns the complete order with line items, event timeline, raw ingests, open exceptions, and computed metadata -- everything an AI agent needs in a single call.
 
+### Get Sectioned Order Context v2
+
+```bash
+curl "http://localhost:8000/agent/orders/{order_id}/context-v2?sections=summary,raw,diff"
+```
+
+Returns a redacted, section-selectable agent context. Supported sections are `summary`, `timeline`, `exceptions`, `raw`, and `diff`. The `raw` section exposes payload digests, byte sizes, and redacted previews instead of full raw payloads. The `diff` section compares source payload values against the normalized order fields when a linked raw payload can be parsed.
+
 ### Resolve an Exception
 
 ```bash

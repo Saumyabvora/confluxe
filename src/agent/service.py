@@ -1,8 +1,12 @@
 import base64
+import hashlib
 import json
 import logging
+import re
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
-from typing import Literal
+from decimal import Decimal, InvalidOperation
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import String, and_, cast, func, or_, select
@@ -19,12 +23,18 @@ from src.agent.schemas import (
     AgentStandardWorkItemsPage,
     AgentWorkItem,
     AgentWorkItemsPage,
+    ContextSection,
     EnrichedExceptionView,
     EventTimelineEntry,
     ExceptionSummary,
     NEXT_STEP_HINTS,
+    OrderContextDiffEntry,
     OrderContextView,
+    OrderContextV2Summary,
+    OrderContextV2View,
     OrderSummary,
+    RawIngestDigest,
+    RedactionSummary,
     SUGGESTED_ACTIONS,
     SuggestedAction,
     SuggestedActionType,
@@ -46,6 +56,17 @@ from src.domain.service import OrderService
 logger = logging.getLogger(__name__)
 
 WorkItemView = Literal["compact", "standard", "full"]
+CONTEXT_V2_SECTION_ORDER = [
+    ContextSection.SUMMARY,
+    ContextSection.TIMELINE,
+    ContextSection.EXCEPTIONS,
+    ContextSection.RAW,
+    ContextSection.DIFF,
+]
+DEFAULT_CONTEXT_V2_SECTIONS = set(CONTEXT_V2_SECTION_ORDER)
+EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+PHONE_RE = re.compile(r"(?<!\d)(?:\+?\d[\d\s().-]{7,}\d)(?!\d)")
+SENSITIVE_PARENT_KEYS = {"customer", "buyer", "shipping", "billing", "recipient"}
 
 
 class AgentActionNotFound(ValueError):
@@ -349,6 +370,130 @@ class AgentService:
             computed_metadata=computed,
         )
 
+    async def get_order_context_v2(
+        self,
+        session: AsyncSession,
+        order_id: UUID,
+        sections: set[ContextSection] | None = None,
+    ) -> OrderContextV2View | None:
+        """Build sectioned order context with PII redaction and raw digests."""
+        requested_sections = (
+            DEFAULT_CONTEXT_V2_SECTIONS if sections is None else sections
+        )
+        order = await self.order_service.get_order(session, order_id)
+        if not order:
+            return None
+
+        timeline = sorted(order.events, key=lambda e: e.created_at)
+        timeline_entries = [
+            EventTimelineEntry(
+                id=e.id,
+                event_type=e.event_type,
+                source=e.source,
+                severity=e.severity,
+                title=e.title,
+                detail=e.detail,
+                exception_type=e.exception_type,
+                resolved=e.resolved,
+                created_at=e.created_at,
+                metadata=self._redact_value(e.metadata_),
+            )
+            for e in timeline
+        ]
+
+        open_exceptions = [
+            await self._enrich_exception(session, e)
+            for e in order.events
+            if e.exception_type and not e.resolved
+        ]
+        open_exceptions = [
+            self._redact_exception_view(e) for e in open_exceptions if e
+        ]
+        next_step_hints = self._order_context_next_step_hints(
+            order,
+            open_exceptions,
+        )
+
+        ordered_raw_ingests = self._sort_raw_ingests(order.raw_ingests)
+        trace_event = self._select_trace_event(timeline)
+        trace_raw_ingest = ordered_raw_ingests[0] if ordered_raw_ingests else None
+        now = datetime.now(timezone.utc)
+        placed_at_utc = (
+            order.placed_at.replace(tzinfo=timezone.utc)
+            if order.placed_at.tzinfo is None
+            else order.placed_at
+        )
+        time_since_placed = (now - placed_at_utc).total_seconds()
+        exception_count = sum(1 for e in order.events if e.exception_type)
+        retry_count = sum(
+            1
+            for e in order.events
+            if e.event_type in (EventType.RETRY_SCHEDULED, EventType.RETRY_SUCCEEDED)
+        )
+        computed = {
+            "time_since_placed_hours": round(time_since_placed / 3600, 1),
+            "exception_count": exception_count,
+            "current_retry_count": retry_count,
+            "has_data_discrepancies": any(
+                e.exception_type == ExceptionType.DATA_DISCREPANCY
+                for e in order.events
+            ),
+            "event_count": len(order.events),
+            "line_item_count": len(order.line_items),
+        }
+
+        section_list = [
+            section
+            for section in CONTEXT_V2_SECTION_ORDER
+            if section in requested_sections
+        ]
+
+        return OrderContextV2View(
+            order_id=order.id,
+            sections=section_list,
+            redaction=RedactionSummary(
+                fields=[
+                    "customer_email",
+                    "customer_name",
+                    "shipping_address",
+                    "billing_address",
+                    "phone",
+                ]
+            ),
+            summary=(
+                self._build_context_v2_summary(order)
+                if ContextSection.SUMMARY in requested_sections
+                else None
+            ),
+            timeline=(
+                timeline_entries
+                if ContextSection.TIMELINE in requested_sections
+                else None
+            ),
+            exceptions=(
+                open_exceptions
+                if ContextSection.EXCEPTIONS in requested_sections
+                else None
+            ),
+            raw=(
+                [self._raw_ingest_digest(raw) for raw in ordered_raw_ingests]
+                if ContextSection.RAW in requested_sections
+                else None
+            ),
+            diff=(
+                self._build_context_diff(order, ordered_raw_ingests)
+                if ContextSection.DIFF in requested_sections
+                else None
+            ),
+            trace_context=self._build_trace_context(
+                event=trace_event,
+                order=order,
+                raw_ingest=trace_raw_ingest,
+            ),
+            next_step_hints=next_step_hints,
+            computed_metadata=computed,
+        )
+
     async def resolve_exception(
         self,
         session: AsyncSession,
@@ -566,6 +711,485 @@ class AgentService:
             total_amount=order.total_amount,
             customer_email=order.customer_email,
         )
+
+    def _build_context_v2_summary(
+        self, order: UnifiedOrder
+    ) -> OrderContextV2Summary:
+        return OrderContextV2Summary(
+            order_id=order.id,
+            external_order_id=order.external_order_id,
+            source_channel=order.source_channel,
+            status=order.status,
+            customer_email=(
+                "[REDACTED_EMAIL]" if order.customer_email else None
+            ),
+            customer_name="[REDACTED]" if order.customer_name else None,
+            currency=order.currency,
+            total_amount=order.total_amount,
+            placed_at=order.placed_at,
+            metadata=self._redact_value(order.metadata_),
+        )
+
+    def _raw_ingest_digest(self, raw_ingest: RawIngest) -> RawIngestDigest:
+        raw_bytes = raw_ingest.raw_payload.encode("utf-8")
+        preview, truncated = self._redacted_payload_preview(
+            raw_ingest.raw_payload,
+            raw_ingest.content_type,
+        )
+
+        return RawIngestDigest(
+            id=raw_ingest.id,
+            source_channel=raw_ingest.source_channel,
+            content_type=raw_ingest.content_type,
+            processing_status=raw_ingest.processing_status.value,
+            received_at=raw_ingest.received_at,
+            checksum=raw_ingest.checksum,
+            payload_sha256=hashlib.sha256(raw_bytes).hexdigest(),
+            payload_bytes=len(raw_bytes),
+            redacted_preview=preview,
+            preview_truncated=truncated,
+        )
+
+    def _redact_exception_view(
+        self, exception: EnrichedExceptionView
+    ) -> EnrichedExceptionView:
+        order_summary = None
+        if exception.order_summary:
+            order_summary = exception.order_summary.model_copy(
+                update={
+                    "customer_email": (
+                        "[REDACTED_EMAIL]"
+                        if exception.order_summary.customer_email
+                        else None
+                    )
+                }
+            )
+
+        return exception.model_copy(
+            update={
+                "metadata": self._redact_value(exception.metadata),
+                "raw_data": self._redact_value(exception.raw_data),
+                "raw_payload": None,
+                "event_timeline": [
+                    entry.model_copy(
+                        update={"metadata": self._redact_value(entry.metadata)}
+                    )
+                    for entry in exception.event_timeline
+                ],
+                "order_summary": order_summary,
+            }
+        )
+
+    def _redacted_payload_preview(
+        self,
+        raw_payload: str,
+        content_type: str,
+        limit: int = 600,
+    ) -> tuple[str, bool]:
+        redacted_payload = self._redact_raw_payload(raw_payload, content_type)
+        truncated = len(redacted_payload) > limit
+        if truncated:
+            redacted_payload = redacted_payload[:limit]
+        return redacted_payload, truncated
+
+    def _redact_raw_payload(self, raw_payload: str, content_type: str) -> str:
+        parsed_json = self._parse_json_payload(raw_payload, content_type)
+        if parsed_json is not None:
+            return json.dumps(
+                self._redact_value(parsed_json),
+                separators=(",", ":"),
+                default=str,
+            )
+
+        if self._looks_like_xml(content_type, raw_payload):
+            try:
+                root = ET.fromstring(raw_payload)
+                self._redact_xml_node(root, [])
+                return ET.tostring(root, encoding="unicode")
+            except ET.ParseError:
+                pass
+
+        return self._redact_string(raw_payload)
+
+    def _redact_value(self, value: Any, path: list[str] | None = None) -> Any:
+        path = path or []
+        if isinstance(value, dict):
+            return {
+                key: (
+                    self._redacted_placeholder(key)
+                    if self._is_sensitive_key(str(key), path)
+                    else self._redact_value(item, [*path, str(key)])
+                )
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [self._redact_value(item, path) for item in value]
+        if isinstance(value, str):
+            return self._redact_string(value)
+        return value
+
+    @staticmethod
+    def _redact_string(value: str) -> str:
+        value = EMAIL_RE.sub("[REDACTED_EMAIL]", value)
+        return PHONE_RE.sub("[REDACTED_PHONE]", value)
+
+    @staticmethod
+    def _is_sensitive_key(key: str, path: list[str]) -> bool:
+        normalized = key.lower()
+        if "email" in normalized or "phone" in normalized:
+            return True
+        if "address" in normalized:
+            return True
+        if normalized in {
+            "customer_name",
+            "buyer_name",
+            "recipient_name",
+            "first_name",
+            "last_name",
+            "full_name",
+        }:
+            return True
+        return (
+            normalized == "name"
+            and bool(SENSITIVE_PARENT_KEYS.intersection({part.lower() for part in path}))
+        )
+
+    @staticmethod
+    def _redacted_placeholder(key: str) -> str:
+        if "email" in key.lower():
+            return "[REDACTED_EMAIL]"
+        if "phone" in key.lower():
+            return "[REDACTED_PHONE]"
+        return "[REDACTED]"
+
+    def _redact_xml_node(self, node: ET.Element, path: list[str]) -> None:
+        key = self._xml_key(node.tag)
+        if self._is_sensitive_key(key, path):
+            node.text = self._redacted_placeholder(key)
+        elif node.text:
+            node.text = self._redact_string(node.text)
+
+        for child in node:
+            self._redact_xml_node(child, [*path, key])
+
+    def _build_context_diff(
+        self,
+        order: UnifiedOrder,
+        raw_ingests: list[RawIngest],
+    ) -> list[OrderContextDiffEntry]:
+        source_payload = self._first_parsed_source_payload(raw_ingests)
+        if source_payload is None:
+            return [
+                OrderContextDiffEntry(
+                    field="source_payload",
+                    status="unavailable",
+                    detail="No parseable JSON or XML raw payload is linked to this order.",
+                )
+            ]
+
+        normalized_skus = sorted(li.sku for li in order.line_items)
+        comparisons = [
+            (
+                "external_order_id",
+                ["external_order_id", "order_id", "id", "name"],
+                order.external_order_id,
+                False,
+            ),
+            (
+                "currency",
+                ["currency", "currency_code", "presentment_currency"],
+                order.currency,
+                False,
+            ),
+            (
+                "total_amount",
+                ["total_amount", "total_price", "order_total", "grand_total"],
+                order.total_amount,
+                False,
+            ),
+            (
+                "subtotal_amount",
+                ["subtotal_amount", "subtotal_price", "subtotal"],
+                order.subtotal_amount,
+                False,
+            ),
+            (
+                "tax_amount",
+                ["tax_amount", "total_tax", "tax"],
+                order.tax_amount,
+                False,
+            ),
+            (
+                "shipping_amount",
+                ["shipping_amount", "total_shipping", "shipping"],
+                order.shipping_amount,
+                False,
+            ),
+            (
+                "customer_email",
+                ["customer_email", "buyer_email", "email"],
+                order.customer_email,
+                True,
+            ),
+        ]
+
+        diff_entries = [
+            self._diff_entry(
+                source_payload,
+                field=field,
+                candidate_keys=candidate_keys,
+                normalized_value=normalized_value,
+                redact=redact,
+            )
+            for field, candidate_keys, normalized_value, redact in comparisons
+        ]
+
+        source_line_items, source_line_items_path = self._find_source_collection(
+            source_payload,
+            ["line_items", "items", "order_items", "order_lines"],
+        )
+        source_skus = self._collect_source_values(source_line_items, ["sku", "seller_sku"])
+        diff_entries.append(
+            self._compare_values(
+                field="line_item_count",
+                source_path=source_line_items_path,
+                source_value=(
+                    len(source_line_items)
+                    if isinstance(source_line_items, list)
+                    else None
+                ),
+                normalized_value=len(order.line_items),
+                redact=False,
+            )
+        )
+        diff_entries.append(
+            self._compare_values(
+                field="sku_set",
+                source_path=source_line_items_path,
+                source_value=sorted(source_skus) if source_skus else None,
+                normalized_value=normalized_skus,
+                redact=False,
+            )
+        )
+        return diff_entries
+
+    def _diff_entry(
+        self,
+        source_payload: Any,
+        *,
+        field: str,
+        candidate_keys: list[str],
+        normalized_value: Any,
+        redact: bool,
+    ) -> OrderContextDiffEntry:
+        source_value, source_path = self._find_source_value(
+            source_payload,
+            candidate_keys,
+        )
+        return self._compare_values(
+            field=field,
+            source_path=source_path,
+            source_value=source_value,
+            normalized_value=normalized_value,
+            redact=redact,
+        )
+
+    def _compare_values(
+        self,
+        *,
+        field: str,
+        source_path: str | None,
+        source_value: Any,
+        normalized_value: Any,
+        redact: bool,
+    ) -> OrderContextDiffEntry:
+        if source_value is None:
+            status = "missing_source"
+        elif normalized_value is None:
+            status = "missing_normalized"
+        elif self._values_match(source_value, normalized_value):
+            status = "matched"
+        else:
+            status = "different"
+
+        return OrderContextDiffEntry(
+            field=field,
+            source_path=source_path,
+            source_value=(
+                self._redacted_diff_value(source_value, field)
+                if redact
+                else self._jsonable_value(source_value)
+            ),
+            normalized_value=(
+                self._redacted_diff_value(normalized_value, field)
+                if redact
+                else self._jsonable_value(normalized_value)
+            ),
+            status=status,
+        )
+
+    @staticmethod
+    def _redacted_diff_value(value: Any, field: str) -> Any:
+        if value is None:
+            return None
+        if "email" in field:
+            return "[REDACTED_EMAIL]"
+        return "[REDACTED]"
+
+    @staticmethod
+    def _jsonable_value(value: Any) -> Any:
+        if isinstance(value, Decimal):
+            return str(value)
+        if isinstance(value, set):
+            return sorted(value)
+        if isinstance(value, tuple):
+            return list(value)
+        return value
+
+    @staticmethod
+    def _values_match(source_value: Any, normalized_value: Any) -> bool:
+        source_decimal = AgentService._decimal_value(source_value)
+        normalized_decimal = AgentService._decimal_value(normalized_value)
+        if source_decimal is not None and normalized_decimal is not None:
+            return source_decimal == normalized_decimal
+
+        if isinstance(source_value, list) or isinstance(normalized_value, list):
+            return list(source_value or []) == list(normalized_value or [])
+
+        return str(source_value).strip() == str(normalized_value).strip()
+
+    @staticmethod
+    def _decimal_value(value: Any) -> Decimal | None:
+        try:
+            return Decimal(str(value))
+        except (InvalidOperation, TypeError, ValueError):
+            return None
+
+    def _first_parsed_source_payload(
+        self,
+        raw_ingests: list[RawIngest],
+    ) -> Any | None:
+        for raw_ingest in raw_ingests:
+            parsed = self._parse_raw_payload(
+                raw_ingest.raw_payload,
+                raw_ingest.content_type,
+            )
+            if parsed is not None:
+                return parsed
+        return None
+
+    def _parse_raw_payload(self, raw_payload: str, content_type: str) -> Any | None:
+        parsed_json = self._parse_json_payload(raw_payload, content_type)
+        if parsed_json is not None:
+            return parsed_json
+
+        if self._looks_like_xml(content_type, raw_payload):
+            try:
+                return self._xml_to_dict(ET.fromstring(raw_payload))
+            except ET.ParseError:
+                return None
+        return None
+
+    @staticmethod
+    def _parse_json_payload(raw_payload: str, content_type: str) -> Any | None:
+        if "json" not in content_type.lower() and not raw_payload.strip().startswith(
+            ("{", "[")
+        ):
+            return None
+        try:
+            return json.loads(raw_payload)
+        except json.JSONDecodeError:
+            return None
+
+    @staticmethod
+    def _looks_like_xml(content_type: str, raw_payload: str) -> bool:
+        return "xml" in content_type.lower() or raw_payload.lstrip().startswith("<")
+
+    def _xml_to_dict(self, node: ET.Element) -> dict[str, Any]:
+        children = list(node)
+        key = self._xml_key(node.tag)
+        if not children:
+            return {key: (node.text or "").strip()}
+
+        result: dict[str, Any] = {}
+        for child in children:
+            child_dict = self._xml_to_dict(child)
+            child_key, child_value = next(iter(child_dict.items()))
+            if child_key in result:
+                if not isinstance(result[child_key], list):
+                    result[child_key] = [result[child_key]]
+                result[child_key].append(child_value)
+            else:
+                result[child_key] = child_value
+        return {key: result}
+
+    @staticmethod
+    def _xml_key(tag: str) -> str:
+        return tag.rsplit("}", 1)[-1]
+
+    def _find_source_value(
+        self,
+        value: Any,
+        candidate_keys: list[str],
+        path: str = "$",
+    ) -> tuple[Any | None, str | None]:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                child_path = f"{path}.{key}"
+                if self._normalized_key(key) in {
+                    self._normalized_key(candidate) for candidate in candidate_keys
+                }:
+                    return item, child_path
+                found, found_path = self._find_source_value(
+                    item,
+                    candidate_keys,
+                    child_path,
+                )
+                if found is not None:
+                    return found, found_path
+        elif isinstance(value, list):
+            for index, item in enumerate(value):
+                found, found_path = self._find_source_value(
+                    item,
+                    candidate_keys,
+                    f"{path}[{index}]",
+                )
+                if found is not None:
+                    return found, found_path
+        return None, None
+
+    def _find_source_collection(
+        self,
+        value: Any,
+        candidate_keys: list[str],
+        path: str = "$",
+    ) -> tuple[Any | None, str | None]:
+        found, found_path = self._find_source_value(value, candidate_keys, path)
+        if isinstance(found, list):
+            return found, found_path
+        return None, found_path
+
+    def _collect_source_values(
+        self,
+        value: Any,
+        candidate_keys: list[str],
+    ) -> set[str]:
+        collected: set[str] = set()
+        found, _ = self._find_source_value(value, candidate_keys)
+        if found is not None:
+            collected.add(str(found))
+
+        if isinstance(value, dict):
+            for item in value.values():
+                collected.update(self._collect_source_values(item, candidate_keys))
+        elif isinstance(value, list):
+            for item in value:
+                collected.update(self._collect_source_values(item, candidate_keys))
+        return collected
+
+    @staticmethod
+    def _normalized_key(value: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", value.lower())
 
     @staticmethod
     def _encode_work_items_cursor(created_at: datetime, event_id: UUID) -> str:

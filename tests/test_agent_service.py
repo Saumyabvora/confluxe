@@ -1,10 +1,11 @@
+import hashlib
 import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
 
-from src.agent.schemas import SuggestedActionType
+from src.agent.schemas import ContextSection, SuggestedActionType
 from src.agent.service import AgentService
 from src.domain.enums import (
     EventSource,
@@ -300,6 +301,46 @@ class TestAgentService:
             in context.next_step_hints
         )
         assert all(exc.next_step_hints for exc in context.open_exceptions)
+
+    @pytest.mark.asyncio
+    async def test_get_order_context_v2_sections_redact_and_digest(
+        self, async_session, seeded_order
+    ):
+        service = AgentService(OrderService())
+        context = await service.get_order_context_v2(
+            async_session,
+            seeded_order.id,
+            {
+                ContextSection.SUMMARY,
+                ContextSection.RAW,
+                ContextSection.DIFF,
+            },
+        )
+
+        assert context is not None
+        assert context.sections == [
+            ContextSection.SUMMARY,
+            ContextSection.RAW,
+            ContextSection.DIFF,
+        ]
+        assert context.summary is not None
+        assert context.summary.customer_email == "[REDACTED_EMAIL]"
+        assert context.summary.customer_name == "[REDACTED]"
+        assert context.timeline is None
+        assert context.exceptions is None
+        assert context.raw is not None
+        assert context.raw[0].payload_sha256 == hashlib.sha256(
+            b'{"id": "TEST-001"}'
+        ).hexdigest()
+        assert context.raw[0].payload_bytes == len(b'{"id": "TEST-001"}')
+        assert context.diff is not None
+        external_id = next(
+            entry for entry in context.diff if entry.field == "external_order_id"
+        )
+        assert external_id.status == "matched"
+        assert external_id.source_path == "$.id"
+        email = next(entry for entry in context.diff if entry.field == "customer_email")
+        assert email.normalized_value == "[REDACTED_EMAIL]"
 
     @pytest.mark.asyncio
     async def test_resolve_exception(self, async_session, seeded_order):

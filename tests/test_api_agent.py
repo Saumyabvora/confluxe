@@ -1,3 +1,4 @@
+import hashlib
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -341,6 +342,71 @@ class TestAgentWithSeededData:
         assert trace_context["checksum"] == "agent-api-checksum"
         assert data["next_step_hints"]
         assert all(exc["next_step_hints"] for exc in data["open_exceptions"])
+
+    @pytest.mark.asyncio
+    async def test_get_order_context_v2_sections_redact_and_digest(
+        self, client, seeded_data
+    ):
+        order_id = str(seeded_data["order_id"])
+        response = await client.get(
+            f"/agent/orders/{order_id}/context-v2",
+            params={"sections": "summary,raw,diff"},
+        )
+        assert response.status_code == 200
+        data = response.json()
+
+        assert data["order_id"] == order_id
+        assert data["sections"] == ["summary", "raw", "diff"]
+        assert data["summary"]["customer_email"] == "[REDACTED_EMAIL]"
+        assert data["summary"]["customer_name"] == "[REDACTED]"
+        assert "timeline" not in data
+        assert "exceptions" not in data
+        assert "raw_payload" not in data["raw"][0]
+        assert data["raw"][0]["payload_sha256"] == hashlib.sha256(
+            b'{"id": "AGENT-TEST-001"}'
+        ).hexdigest()
+
+        external_id = next(
+            entry for entry in data["diff"] if entry["field"] == "external_order_id"
+        )
+        assert external_id["status"] == "matched"
+        assert external_id["source_path"] == "$.id"
+        email = next(
+            entry for entry in data["diff"] if entry["field"] == "customer_email"
+        )
+        assert email["normalized_value"] == "[REDACTED_EMAIL]"
+
+    @pytest.mark.asyncio
+    async def test_get_order_context_v2_rejects_invalid_sections(
+        self, client, seeded_data
+    ):
+        order_id = str(seeded_data["order_id"])
+        response = await client.get(
+            f"/agent/orders/{order_id}/context-v2",
+            params={"sections": "summary,secrets"},
+        )
+        assert response.status_code == 400
+        assert "Invalid context-v2 sections: secrets" in response.json()["detail"]
+
+    @pytest.mark.asyncio
+    async def test_get_order_context_v2_exceptions_are_redacted(
+        self, client, seeded_data
+    ):
+        order_id = str(seeded_data["order_id"])
+        response = await client.get(
+            f"/agent/orders/{order_id}/context-v2",
+            params={"sections": "exceptions"},
+        )
+        assert response.status_code == 200
+        data = response.json()
+
+        assert data["sections"] == ["exceptions"]
+        assert "summary" not in data
+        assert "raw" not in data
+        assert data["exceptions"]
+        exception = data["exceptions"][0]
+        assert "raw_payload" not in exception
+        assert exception["order_summary"]["customer_email"] == "[REDACTED_EMAIL]"
 
     @pytest.mark.asyncio
     async def test_get_order_context_not_found(self, client):
