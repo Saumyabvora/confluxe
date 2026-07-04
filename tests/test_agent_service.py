@@ -350,9 +350,16 @@ class TestAgentService:
         exceptions = await service.get_open_exceptions(async_session)
         exc_id = exceptions[0].id
 
-        event = await service.resolve_exception(
+        result = await service.resolve_exception(
             async_session, exc_id, "agent", "Auto-resolved after retry"
         )
+        event = await async_session.get(OrderEvent, exc_id)
+        assert result.status == "resolved"
+        assert result.event_id == exc_id
+        assert result.exception_id == exc_id
+        assert result.resolution_event_id is not None
+        assert result.already_resolved is False
+        assert event is not None
         assert event.resolved is True
         assert event.resolved_by == "agent"
 

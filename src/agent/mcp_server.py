@@ -82,17 +82,13 @@ class AgentMCPTools:
     ) -> dict[str, Any]:
         """Resolve an exception and create an audit event."""
         async with self.session_factory() as session:
-            event = await self.agent_service.resolve_exception(
+            result = await self.agent_service.resolve_exception(
                 session,
                 exception_id,
                 resolved_by,
                 resolution_notes,
             )
-            return {
-                "status": "resolved",
-                "event_id": str(event.id),
-                "exception_id": str(exception_id),
-            }
+            return result.model_dump(mode="json")
 
     async def retry_ingest(
         self,

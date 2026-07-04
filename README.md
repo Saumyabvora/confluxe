@@ -154,6 +154,19 @@ curl -X POST http://localhost:8000/agent/exceptions/{exception_id}/resolve \
   -d '{"resolved_by": "agent", "resolution_notes": "Retried successfully after backoff"}'
 ```
 
+Response:
+```json
+{
+  "status": "resolved",
+  "event_id": "original-exception-event-id",
+  "exception_id": "original-exception-event-id",
+  "resolution_event_id": "resolution-audit-event-id",
+  "already_resolved": false
+}
+```
+
+Resolve calls are idempotent. Repeating the request for an already resolved exception returns `already_resolved: true` and does not create another `exception_resolved` audit event.
+
 ### MCP Order Tools
 
 Run the local MCP server over stdio:

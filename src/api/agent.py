@@ -123,10 +123,10 @@ async def resolve_exception(
 ):
     """Mark an exception as resolved and log a resolution event."""
     try:
-        event = await agent_service.resolve_exception(
+        result = await agent_service.resolve_exception(
             session, exception_id, body.resolved_by, body.resolution_notes
         )
-        return {"status": "resolved", "event_id": str(event.id)}
+        return result
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 

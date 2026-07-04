@@ -342,3 +342,13 @@ class ExceptionSummary(BaseModel):
 class ResolveExceptionRequest(BaseModel):
     resolved_by: str
     resolution_notes: str = ""
+
+
+class ResolveExceptionResult(BaseModel):
+    """Result returned when an exception is resolved or already resolved."""
+
+    status: Literal["resolved"] = "resolved"
+    event_id: UUID
+    exception_id: UUID
+    resolution_event_id: Optional[UUID] = None
+    already_resolved: bool = False

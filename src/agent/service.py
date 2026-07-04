@@ -35,6 +35,7 @@ from src.agent.schemas import (
     OrderSummary,
     RawIngestDigest,
     RedactionSummary,
+    ResolveExceptionResult,
     SUGGESTED_ACTIONS,
     SuggestedAction,
     SuggestedActionType,
@@ -500,20 +501,34 @@ class AgentService:
         event_id: UUID,
         resolved_by: str,
         resolution_notes: str = "",
-    ) -> OrderEvent:
-        """Mark an exception as resolved and log resolution event."""
+    ) -> ResolveExceptionResult:
+        """Mark an exception as resolved and log one resolution event."""
         event = await session.get(OrderEvent, event_id)
         if not event:
             raise ValueError(f"Event {event_id} not found")
         if not event.exception_type:
             raise ValueError(f"Event {event_id} is not an exception")
 
-        event.resolved = True
-        event.resolved_at = datetime.now(timezone.utc)
-        event.resolved_by = resolved_by
+        already_resolved = event.resolved
+        if not already_resolved:
+            event.resolved = True
+            event.resolved_at = datetime.now(timezone.utc)
+            event.resolved_by = resolved_by
 
-        # Create resolution event
-        await self.order_service.create_event(
+        existing_resolution_event = await self._find_resolution_event(
+            session,
+            event_id,
+        )
+        if existing_resolution_event:
+            await session.commit()
+            return ResolveExceptionResult(
+                event_id=event.id,
+                exception_id=event.id,
+                resolution_event_id=existing_resolution_event.id,
+                already_resolved=already_resolved,
+            )
+
+        resolution_event = await self.order_service.create_event(
             session,
             OrderEventCreate(
                 order_id=event.order_id,
@@ -526,7 +541,12 @@ class AgentService:
             ),
         )
         await session.commit()
-        return event
+        return ResolveExceptionResult(
+            event_id=event.id,
+            exception_id=event.id,
+            resolution_event_id=resolution_event.id,
+            already_resolved=already_resolved,
+        )
 
     async def execute_action(
         self,
@@ -1523,6 +1543,22 @@ class AgentService:
         for event in result.scalars().all():
             metadata = event.metadata_ or {}
             if metadata.get("agent_action") and metadata.get("idempotency_key") == idempotency_key:
+                return event
+        return None
+
+    async def _find_resolution_event(
+        self,
+        session: AsyncSession,
+        exception_id: UUID,
+    ) -> OrderEvent | None:
+        result = await session.execute(
+            select(OrderEvent)
+            .where(OrderEvent.event_type == EventType.EXCEPTION_RESOLVED)
+            .order_by(OrderEvent.created_at.asc())
+        )
+        for event in result.scalars().all():
+            metadata = event.metadata_ or {}
+            if metadata.get("resolved_exception_id") == str(exception_id):
                 return event
         return None
 

@@ -454,6 +454,79 @@ class TestAgentWithSeededData:
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "resolved"
+        assert data["event_id"] == exc_id
+        assert data["exception_id"] == exc_id
+        assert data["resolution_event_id"] is not None
+        assert data["already_resolved"] is False
+
+    @pytest.mark.asyncio
+    async def test_resolve_exception_is_idempotent_after_agent_action(
+        self, client, session_factory, seeded_data
+    ):
+        queue_response = await client.get("/agent/work-items")
+        assert queue_response.status_code == 200
+        item = next(
+            work_item
+            for work_item in queue_response.json()["items"]
+            if work_item["id"] == str(seeded_data["exception_id"])
+        )
+
+        context_response = await client.get(
+            f"/agent/orders/{item['order_id']}/context-v2",
+            params={"sections": "summary,exceptions"},
+        )
+        assert context_response.status_code == 200
+        assert context_response.json()["order_id"] == item["order_id"]
+
+        action = item["action"]
+        action_response = await client.post(
+            action["endpoint"],
+            json={
+                "exception_id": item["id"],
+                "idempotency_key": action["idempotency_key"],
+                "requested_by": "agent",
+                "notes": "Action taken before resolving.",
+            },
+        )
+        assert action_response.status_code == 200
+
+        resolve_body = {
+            "resolved_by": "agent",
+            "resolution_notes": "Evidence recorded after action.",
+        }
+        first = await client.post(
+            f"/agent/exceptions/{item['id']}/resolve",
+            json=resolve_body,
+        )
+        second = await client.post(
+            f"/agent/exceptions/{item['id']}/resolve",
+            json=resolve_body,
+        )
+
+        assert first.status_code == 200
+        assert second.status_code == 200
+        assert first.json()["status"] == "resolved"
+        assert second.json()["status"] == "resolved"
+        assert (
+            first.json()["resolution_event_id"]
+            == second.json()["resolution_event_id"]
+        )
+        assert first.json()["already_resolved"] is False
+        assert second.json()["already_resolved"] is True
+
+        async with session_factory() as session:
+            result = await session.execute(
+                select(OrderEvent).where(
+                    OrderEvent.event_type == EventType.EXCEPTION_RESOLVED
+                )
+            )
+            matching_resolution_events = [
+                event
+                for event in result.scalars().all()
+                if (event.metadata_ or {}).get("resolved_exception_id") == item["id"]
+            ]
+
+        assert len(matching_resolution_events) == 1
 
     @pytest.mark.asyncio
     async def test_resolve_exception_not_found(self, client):
