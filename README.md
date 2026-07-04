@@ -7,7 +7,7 @@ Multi-source order ingestion service that normalizes orders from Shopify, Amazon
 - [Docker](https://docs.docker.com/get-docker/) (20.10+)
 - [Docker Compose](https://docs.docker.com/compose/install/) (v2+)
 
-No local Python installation is required -- everything runs in containers.
+No local Python installation is required. Everything runs in containers.
 
 ## Quick Start
 
