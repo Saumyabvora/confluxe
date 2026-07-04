@@ -156,6 +156,24 @@ class TestAgentMCPTools:
         with pytest.raises(ValueError, match="Invalid work item view"):
             await tools.list_work_items(view="raw")
 
+    @pytest.mark.asyncio
+    async def test_retry_ingest_rejects_resolved_exception(
+        self,
+        session_factory,
+        mcp_seeded_order,
+    ):
+        tools = AgentMCPTools(session_factory)
+        await tools.resolve_exception(
+            mcp_seeded_order["exception_id"],
+            resolution_notes="Resolved before stale retry.",
+        )
+
+        with pytest.raises(ValueError, match="already resolved"):
+            await tools.retry_ingest(
+                mcp_seeded_order["exception_id"],
+                idempotency_key="stale-mcp-retry",
+            )
+
 
 class TestAgentMCPServer:
     @pytest.mark.asyncio

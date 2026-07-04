@@ -548,6 +548,10 @@ class AgentService:
             raise AgentActionNotFound(f"Exception {request.exception_id} not found")
         if not exception_event.exception_type:
             raise AgentActionInvalid(f"Event {request.exception_id} is not an exception")
+        if exception_event.resolved:
+            raise AgentActionConflict(
+                f"Exception {request.exception_id} is already resolved"
+            )
 
         expected_result = self._expected_result_for(action_type, exception_event.exception_type)
         if action_type == SuggestedActionType.MARK_REVIEW:

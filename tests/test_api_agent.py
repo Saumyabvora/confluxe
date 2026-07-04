@@ -505,6 +505,55 @@ class TestAgentWithSeededData:
                 assert order.status == OrderStatus.REQUIRES_REVIEW
 
     @pytest.mark.asyncio
+    async def test_action_endpoint_rejects_resolved_exception(
+        self, client, session_factory, seeded_data
+    ):
+        queue_response = await client.get("/agent/work-items")
+        assert queue_response.status_code == 200
+        item = next(
+            work_item
+            for work_item in queue_response.json()["items"]
+            if work_item["id"] == str(seeded_data["exception_id"])
+        )
+
+        resolve_response = await client.post(
+            f"/agent/exceptions/{item['id']}/resolve",
+            json={
+                "resolved_by": "agent",
+                "resolution_notes": "Resolved before stale action.",
+            },
+        )
+        assert resolve_response.status_code == 200
+
+        action = item["action"]
+        stale_response = await client.post(
+            action["endpoint"],
+            json={
+                "exception_id": item["id"],
+                "idempotency_key": action["idempotency_key"],
+                "requested_by": "agent",
+                "notes": "Stale action after resolution.",
+            },
+        )
+
+        assert stale_response.status_code == 409
+        assert stale_response.json()["detail"] == (
+            f"Exception {item['id']} is already resolved"
+        )
+
+        async with session_factory() as session:
+            result = await session.execute(
+                select(OrderEvent).where(OrderEvent.source == EventSource.AGENT)
+            )
+            action_events = [
+                event
+                for event in result.scalars().all()
+                if (event.metadata_ or {}).get("idempotency_key")
+                == action["idempotency_key"]
+            ]
+            assert action_events == []
+
+    @pytest.mark.asyncio
     async def test_exception_summary_with_data(self, client, seeded_data):
         response = await client.get("/agent/summary")
         assert response.status_code == 200
