@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
@@ -24,6 +24,7 @@ class TestAgentService:
     @pytest_asyncio.fixture
     async def seeded_order(self, async_session):
         """Create an order with events including exceptions."""
+        now = datetime.now(timezone.utc)
         order = UnifiedOrder(
             id=uuid.uuid4(),
             external_order_id="TEST-001",
@@ -37,7 +38,7 @@ class TestAgentService:
             tax_amount=337.50,
             shipping_amount=162.50,
             discount_amount=0,
-            placed_at=datetime.now(timezone.utc),
+            placed_at=now,
             metadata_={"agent_flags": {"requires_review": True}},
         )
         async_session.add(order)
@@ -48,6 +49,7 @@ class TestAgentService:
             source_channel=SourceChannel.SHOPIFY,
             raw_payload='{"id": "TEST-001"}',
             content_type="application/json",
+            received_at=now - timedelta(minutes=20),
             checksum="agent-service-checksum",
             processing_status=ProcessingStatus.PROCESSED,
         )
@@ -66,6 +68,16 @@ class TestAgentService:
             fulfillment_status=FulfillmentStatus.PENDING,
         )
         async_session.add(li)
+
+        raw_ingest = RawIngest(
+            order_id=order.id,
+            source_channel=SourceChannel.SHOPIFY,
+            raw_payload='{"source":"shopify","order":"TEST-001"}',
+            content_type="application/json",
+            received_at=now - timedelta(minutes=5),
+            checksum="test-agent-service-raw",
+        )
+        async_session.add(raw_ingest)
 
         # Add events: 1 resolved exception, 2 unresolved exceptions
         events = [
@@ -127,6 +139,7 @@ class TestAgentService:
                 "exception_id",
                 "idempotency_key",
             ]
+            assert exc.next_step_hints
 
         actions_by_type = {
             exc.exception_type: exc.suggested_action.action_type
@@ -137,6 +150,15 @@ class TestAgentService:
         )
         assert actions_by_type[ExceptionType.TRANSFORMATION_ERROR] == (
             SuggestedActionType.MARK_REVIEW
+        )
+        by_type = {exc.exception_type: exc for exc in exceptions}
+        assert (
+            "Compare source totals, line items, and the unified order values."
+            in by_type[ExceptionType.DATA_DISCREPANCY].next_step_hints
+        )
+        assert (
+            "Inspect transformation metadata and the original raw payload."
+            in by_type[ExceptionType.TRANSFORMATION_ERROR].next_step_hints
         )
 
         data_discrepancy = next(
@@ -150,6 +172,94 @@ class TestAgentService:
         assert data_discrepancy.trace_context.adapter_name == "shopify"
         assert data_discrepancy.trace_context.external_order_id == "TEST-001"
         assert data_discrepancy.trace_context.checksum == "agent-service-checksum"
+
+    @pytest.mark.asyncio
+    async def test_get_work_items_compact_payload(self, async_session, seeded_order):
+        service = AgentService(OrderService())
+        page = await service.get_work_items(async_session)
+
+        assert len(page.items) == 2
+        assert page.next_cursor is None
+
+        item = page.items[0]
+        assert item.order_external_id == "TEST-001"
+        assert item.suggested_action != ""
+        assert item.age >= 0
+        assert set(item.model_dump()) == {
+            "id",
+            "exception_type",
+            "severity",
+            "order_external_id",
+            "suggested_action",
+            "age",
+        }
+
+    @pytest.mark.asyncio
+    async def test_get_work_items_standard_adds_order_summary(
+        self, async_session, seeded_order
+    ):
+        service = AgentService(OrderService())
+        page = await service.get_work_items(async_session, view="standard")
+
+        assert len(page.items) == 2
+        assert page.next_cursor is None
+
+        item = page.items[0]
+        assert set(item.model_dump()) == {
+            "id",
+            "exception_type",
+            "severity",
+            "order_external_id",
+            "suggested_action",
+            "age",
+            "order_summary",
+        }
+        assert item.order_summary is not None
+        assert item.order_summary.external_order_id == "TEST-001"
+        assert item.order_summary.source_channel == SourceChannel.SHOPIFY
+
+    @pytest.mark.asyncio
+    async def test_get_work_items_full_adds_timeline_and_raw_payload(
+        self, async_session, seeded_order
+    ):
+        service = AgentService(OrderService())
+        page = await service.get_work_items(async_session, view="full")
+
+        assert len(page.items) == 2
+        assert page.next_cursor is None
+
+        item = page.items[0]
+        assert set(item.model_dump()) == {
+            "id",
+            "exception_type",
+            "severity",
+            "order_external_id",
+            "suggested_action",
+            "age",
+            "order_summary",
+            "raw_payload",
+            "event_timeline",
+        }
+        assert item.order_summary is not None
+        assert item.raw_payload == '{"source":"shopify","order":"TEST-001"}'
+        assert len(item.event_timeline) == 3
+
+    @pytest.mark.asyncio
+    async def test_get_work_items_cursor_pagination(self, async_session, seeded_order):
+        service = AgentService(OrderService())
+
+        first_page = await service.get_work_items(async_session, limit=1)
+        assert len(first_page.items) == 1
+        assert first_page.next_cursor is not None
+
+        second_page = await service.get_work_items(
+            async_session,
+            limit=1,
+            cursor=first_page.next_cursor,
+        )
+        assert len(second_page.items) == 1
+        assert second_page.next_cursor is None
+        assert second_page.items[0].id != first_page.items[0].id
 
     @pytest.mark.asyncio
     async def test_get_order_context(self, async_session, seeded_order):
@@ -169,6 +279,12 @@ class TestAgentService:
         assert context.trace_context.checksum == "agent-service-checksum"
         assert context.computed_metadata["exception_count"] == 3
         assert context.computed_metadata["has_data_discrepancies"] is True
+        assert context.next_step_hints
+        assert (
+            "Resolve open exceptions before moving the order out of requires_review."
+            in context.next_step_hints
+        )
+        assert all(exc.next_step_hints for exc in context.open_exceptions)
 
     @pytest.mark.asyncio
     async def test_resolve_exception(self, async_session, seeded_order):

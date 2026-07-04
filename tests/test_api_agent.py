@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
@@ -38,6 +38,7 @@ class TestAgentWithSeededData:
     async def seeded_data(self, session_factory):
         """Seed an order with exceptions directly in the DB."""
         async with session_factory() as session:
+            now = datetime.now(timezone.utc)
             order = UnifiedOrder(
                 id=uuid.uuid4(),
                 external_order_id="AGENT-TEST-001",
@@ -51,21 +52,22 @@ class TestAgentWithSeededData:
                 tax_amount=337.50,
                 shipping_amount=162.50,
                 discount_amount=0,
-                placed_at=datetime.now(timezone.utc),
+                placed_at=now,
                 metadata_={"agent_flags": {"requires_review": True}},
             )
             session.add(order)
             await session.flush()
 
-            raw_ingest = RawIngest(
+            trace_raw_ingest = RawIngest(
                 order_id=order.id,
                 source_channel=SourceChannel.SHOPIFY,
                 raw_payload='{"id": "AGENT-TEST-001"}',
                 content_type="application/json",
+                received_at=now - timedelta(minutes=20),
                 checksum="agent-api-checksum",
                 processing_status=ProcessingStatus.PROCESSED,
             )
-            session.add(raw_ingest)
+            session.add(trace_raw_ingest)
             await session.flush()
 
             li = OrderLineItem(
@@ -80,6 +82,16 @@ class TestAgentWithSeededData:
             )
             session.add(li)
 
+            work_item_raw_ingest = RawIngest(
+                order_id=order.id,
+                source_channel=SourceChannel.SHOPIFY,
+                raw_payload='{"source":"shopify","order":"AGENT-TEST-001"}',
+                content_type="application/json",
+                received_at=now - timedelta(minutes=5),
+                checksum="test-api-agent-raw",
+            )
+            session.add(work_item_raw_ingest)
+
             # Unresolved exception
             exc_event = OrderEvent(
                 order_id=order.id,
@@ -88,17 +100,37 @@ class TestAgentWithSeededData:
                 severity=Severity.ERROR,
                 title="Line item total mismatch",
                 exception_type=ExceptionType.DATA_DISCREPANCY,
+                raw_data={"source_total": 4500, "unified_total": 5000},
                 resolved=False,
-                metadata_={"adapter_name": "shopify", "correlation_id": "corr-agent-api"},
+                created_at=now - timedelta(minutes=10),
+                metadata_={
+                    "adapter_name": "shopify",
+                    "correlation_id": "corr-agent-api",
+                },
             )
             session.add(exc_event)
+
+            newer_exc_event = OrderEvent(
+                order_id=order.id,
+                event_type=EventType.TRANSFORMATION_FAILED,
+                source=EventSource.SYSTEM,
+                severity=Severity.WARNING,
+                title="Transformation failed",
+                exception_type=ExceptionType.TRANSFORMATION_ERROR,
+                raw_data={"payload_fragment": "do not include"},
+                resolved=False,
+                created_at=now,
+                metadata_={"adapter_name": "shopify"},
+            )
+            session.add(newer_exc_event)
             await session.flush()
 
             await session.commit()
             return {
                 "order_id": order.id,
                 "exception_id": exc_event.id,
-                "raw_ingest_id": raw_ingest.id,
+                "raw_ingest_id": trace_raw_ingest.id,
+                "newer_exception_id": newer_exc_event.id,
             }
 
     @pytest.mark.asyncio
@@ -107,7 +139,12 @@ class TestAgentWithSeededData:
         assert response.status_code == 200
         exceptions = response.json()
         assert len(exceptions) >= 1
-        trace_context = exceptions[0]["trace_context"]
+        exception = next(
+            item
+            for item in exceptions
+            if item["id"] == str(seeded_data["exception_id"])
+        )
+        trace_context = exception["trace_context"]
         assert trace_context["correlation_id"] == "corr-agent-api"
         assert trace_context["event_id"] == str(seeded_data["exception_id"])
         assert trace_context["order_id"] == str(seeded_data["order_id"])
@@ -116,8 +153,12 @@ class TestAgentWithSeededData:
         assert trace_context["adapter_name"] == "shopify"
         assert trace_context["external_order_id"] == "AGENT-TEST-001"
         assert trace_context["checksum"] == "agent-api-checksum"
+        assert (
+            "Compare source totals, line items, and the unified order values."
+            in exception["next_step_hints"]
+        )
 
-        action = exceptions[0]["suggested_action"]
+        action = exception["suggested_action"]
         assert action["action_type"] == "escalate"
         assert action["taxonomy_action"] == "compare_source_and_unified_data"
         assert action["endpoint"] == "/agent/actions/escalate"
@@ -126,6 +167,113 @@ class TestAgentWithSeededData:
             "exception_id",
             "idempotency_key",
         ]
+
+    @pytest.mark.asyncio
+    async def test_list_work_items_compact_with_data(self, client, seeded_data):
+        response = await client.get("/agent/work-items?view=compact")
+        assert response.status_code == 200
+        data = response.json()
+
+        assert set(data) == {"items", "next_cursor"}
+        assert data["next_cursor"] is None
+        assert len(data["items"]) == 2
+
+        item = data["items"][0]
+        assert set(item) == {
+            "id",
+            "exception_type",
+            "severity",
+            "order_external_id",
+            "suggested_action",
+            "age",
+        }
+        assert item["order_external_id"] == "AGENT-TEST-001"
+        assert item["suggested_action"] != ""
+        assert item["age"] >= 0
+        assert "raw_data" not in item
+        assert "raw_payload" not in item
+        assert "event_timeline" not in item
+
+    @pytest.mark.asyncio
+    async def test_list_work_items_standard_with_data(self, client, seeded_data):
+        response = await client.get("/agent/work-items?view=standard")
+        assert response.status_code == 200
+        data = response.json()
+
+        assert set(data) == {"items", "next_cursor"}
+        assert data["next_cursor"] is None
+        assert len(data["items"]) == 2
+
+        item = data["items"][0]
+        assert set(item) == {
+            "id",
+            "exception_type",
+            "severity",
+            "order_external_id",
+            "suggested_action",
+            "age",
+            "order_summary",
+        }
+        assert item["order_summary"]["external_order_id"] == "AGENT-TEST-001"
+        assert item["order_summary"]["source_channel"] == "shopify"
+        assert "raw_data" not in item
+        assert "raw_payload" not in item
+        assert "event_timeline" not in item
+
+    @pytest.mark.asyncio
+    async def test_list_work_items_full_with_data(self, client, seeded_data):
+        response = await client.get("/agent/work-items?view=full")
+        assert response.status_code == 200
+        data = response.json()
+
+        assert set(data) == {"items", "next_cursor"}
+        assert data["next_cursor"] is None
+        assert len(data["items"]) == 2
+
+        item = data["items"][0]
+        assert set(item) == {
+            "id",
+            "exception_type",
+            "severity",
+            "order_external_id",
+            "suggested_action",
+            "age",
+            "order_summary",
+            "raw_payload",
+            "event_timeline",
+        }
+        assert item["order_summary"]["external_order_id"] == "AGENT-TEST-001"
+        assert item["raw_payload"] == '{"source":"shopify","order":"AGENT-TEST-001"}'
+        assert len(item["event_timeline"]) == 2
+
+    @pytest.mark.asyncio
+    async def test_list_work_items_cursor_pagination(self, client, seeded_data):
+        first_response = await client.get("/agent/work-items", params={"limit": 1})
+        assert first_response.status_code == 200
+        first_page = first_response.json()
+
+        assert len(first_page["items"]) == 1
+        assert first_page["next_cursor"] is not None
+
+        second_response = await client.get(
+            "/agent/work-items",
+            params={"limit": 1, "cursor": first_page["next_cursor"]},
+        )
+        assert second_response.status_code == 200
+        second_page = second_response.json()
+
+        assert len(second_page["items"]) == 1
+        assert second_page["next_cursor"] is None
+        assert second_page["items"][0]["id"] != first_page["items"][0]["id"]
+
+    @pytest.mark.asyncio
+    async def test_list_work_items_rejects_invalid_cursor(self, client, seeded_data):
+        response = await client.get(
+            "/agent/work-items",
+            params={"cursor": "not-a-valid-cursor"},
+        )
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Invalid work-items cursor"
 
     @pytest.mark.asyncio
     async def test_get_order_context(self, client, seeded_data):
@@ -145,6 +293,8 @@ class TestAgentWithSeededData:
         assert trace_context["adapter_name"] == "shopify"
         assert trace_context["external_order_id"] == "AGENT-TEST-001"
         assert trace_context["checksum"] == "agent-api-checksum"
+        assert data["next_step_hints"]
+        assert all(exc["next_step_hints"] for exc in data["open_exceptions"])
 
     @pytest.mark.asyncio
     async def test_get_order_context_not_found(self, client):

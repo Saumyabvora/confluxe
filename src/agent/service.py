@@ -1,8 +1,11 @@
+import base64
+import json
 import logging
 from datetime import datetime, timezone
+from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import String, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -10,9 +13,16 @@ from src.agent.schemas import (
     ActionRisk,
     AgentActionRequest,
     AgentActionResult,
+    AgentFullWorkItem,
+    AgentFullWorkItemsPage,
+    AgentStandardWorkItem,
+    AgentStandardWorkItemsPage,
+    AgentWorkItem,
+    AgentWorkItemsPage,
     EnrichedExceptionView,
     EventTimelineEntry,
     ExceptionSummary,
+    NEXT_STEP_HINTS,
     OrderContextView,
     OrderSummary,
     SUGGESTED_ACTIONS,
@@ -34,6 +44,8 @@ from src.domain.schemas import OrderEventCreate
 from src.domain.service import OrderService
 
 logger = logging.getLogger(__name__)
+
+WorkItemView = Literal["compact", "standard", "full"]
 
 
 class AgentActionNotFound(ValueError):
@@ -121,6 +133,79 @@ class AgentService:
     def __init__(self, order_service: OrderService) -> None:
         self.order_service = order_service
 
+    async def get_work_items(
+        self,
+        session: AsyncSession,
+        limit: int = 50,
+        cursor: str | None = None,
+        view: WorkItemView = "compact",
+    ) -> AgentWorkItemsPage | AgentStandardWorkItemsPage | AgentFullWorkItemsPage:
+        """Return open-exception work items with cursor pagination."""
+        created_at_expr = OrderEvent.created_at
+        cursor_created_at = None
+        cursor_id = None
+        if cursor:
+            cursor_created_at, cursor_id = self._decode_work_items_cursor(cursor)
+            if session.get_bind().dialect.name == "sqlite":
+                created_at_expr = cast(OrderEvent.created_at, String)
+                cursor_created_at = self._sqlite_datetime_key(cursor_created_at)
+
+        query = (
+            select(OrderEvent)
+            .options(selectinload(OrderEvent.order))
+            .where(OrderEvent.exception_type.isnot(None))
+            .where(OrderEvent.resolved == False)  # noqa: E712
+            .order_by(created_at_expr.desc(), OrderEvent.id.desc())
+        )
+
+        if cursor:
+            query = query.where(
+                or_(
+                    created_at_expr < cursor_created_at,
+                    and_(
+                        created_at_expr == cursor_created_at,
+                        OrderEvent.id < cursor_id,
+                    ),
+                )
+            )
+
+        result = await session.execute(query.limit(limit + 1))
+        events = result.scalars().all()
+        page_events = list(events[:limit])
+
+        next_cursor = None
+        if len(events) > limit and page_events:
+            last_event = page_events[-1]
+            next_cursor = self._encode_work_items_cursor(
+                last_event.created_at,
+                last_event.id,
+            )
+
+        now = datetime.now(timezone.utc)
+        if view == "full":
+            full_items = []
+            for event in page_events:
+                full_items.append(
+                    await self._build_full_work_item(session, event, now)
+                )
+            return AgentFullWorkItemsPage(
+                items=full_items,
+                next_cursor=next_cursor,
+            )
+
+        if view == "standard":
+            return AgentStandardWorkItemsPage(
+                items=[
+                    self._build_standard_work_item(event, now) for event in page_events
+                ],
+                next_cursor=next_cursor,
+            )
+
+        return AgentWorkItemsPage(
+            items=[self._build_work_item(event, now) for event in page_events],
+            next_cursor=next_cursor,
+        )
+
     async def get_open_exceptions(
         self,
         session: AsyncSession,
@@ -187,6 +272,10 @@ class AgentService:
             if e.exception_type and not e.resolved
         ]
         open_exceptions = [e for e in open_exceptions if e]
+        next_step_hints = self._order_context_next_step_hints(
+            order,
+            open_exceptions,
+        )
 
         # Line items as dicts
         line_items = [
@@ -256,6 +345,7 @@ class AgentService:
                 order=order,
                 raw_ingest=trace_raw_ingest,
             ),
+            next_step_hints=next_step_hints,
             computed_metadata=computed,
         )
 
@@ -392,6 +482,121 @@ class AgentService:
             oldest_unresolved_at=oldest,
         )
 
+    def _build_work_item(self, event: OrderEvent, now: datetime) -> AgentWorkItem:
+        """Build the compact card without timeline or raw payload fields."""
+        created_utc = (
+            event.created_at.replace(tzinfo=timezone.utc)
+            if event.created_at.tzinfo is None
+            else event.created_at
+        )
+        order_external_id = event.order.external_order_id if event.order else None
+        suggested = SUGGESTED_ACTIONS.get(
+            event.exception_type,
+            ActionType.INVESTIGATE_MANUALLY,
+        )
+
+        return AgentWorkItem(
+            id=event.id,
+            exception_type=event.exception_type,
+            severity=event.severity,
+            order_external_id=order_external_id,
+            suggested_action=suggested.value,
+            age=round(max((now - created_utc).total_seconds(), 0) / 3600, 1),
+        )
+
+    def _build_standard_work_item(
+        self, event: OrderEvent, now: datetime
+    ) -> AgentStandardWorkItem:
+        """Build a work item with the compact card and lightweight order summary."""
+        compact = self._build_work_item(event, now)
+        return AgentStandardWorkItem(
+            **compact.model_dump(),
+            order_summary=self._build_order_summary(event.order),
+        )
+
+    async def _build_full_work_item(
+        self, session: AsyncSession, event: OrderEvent, now: datetime
+    ) -> AgentFullWorkItem:
+        """Build a work item with timeline and raw payload context."""
+        compact = self._build_work_item(event, now)
+        order = None
+        if event.order_id:
+            order = await self.order_service.get_order(session, event.order_id)
+
+        raw_payload = None
+        timeline: list[EventTimelineEntry] = []
+        if order:
+            ordered_raw_ingests = self._sort_raw_ingests(order.raw_ingests)
+            raw_payload = (
+                ordered_raw_ingests[-1].raw_payload if ordered_raw_ingests else None
+            )
+            timeline = [
+                EventTimelineEntry(
+                    id=e.id,
+                    event_type=e.event_type,
+                    source=e.source,
+                    severity=e.severity,
+                    title=e.title,
+                    detail=e.detail,
+                    exception_type=e.exception_type,
+                    resolved=e.resolved,
+                    created_at=e.created_at,
+                    metadata=e.metadata_,
+                )
+                for e in sorted(order.events, key=lambda x: x.created_at)
+            ]
+
+        return AgentFullWorkItem(
+            **compact.model_dump(),
+            order_summary=self._build_order_summary(order or event.order),
+            raw_payload=raw_payload,
+            event_timeline=timeline,
+        )
+
+    @staticmethod
+    def _build_order_summary(order: UnifiedOrder | None) -> OrderSummary | None:
+        if not order:
+            return None
+
+        return OrderSummary(
+            order_id=order.id,
+            external_order_id=order.external_order_id,
+            source_channel=order.source_channel,
+            status=order.status,
+            placed_at=order.placed_at,
+            total_amount=order.total_amount,
+            customer_email=order.customer_email,
+        )
+
+    @staticmethod
+    def _encode_work_items_cursor(created_at: datetime, event_id: UUID) -> str:
+        payload = {
+            "v": 1,
+            "created_at": created_at.isoformat(),
+            "id": str(event_id),
+        }
+        raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+    @staticmethod
+    def _decode_work_items_cursor(cursor: str) -> tuple[datetime, UUID]:
+        try:
+            padding = "=" * (-len(cursor) % 4)
+            payload = json.loads(
+                base64.urlsafe_b64decode((cursor + padding).encode("ascii"))
+            )
+            if payload.get("v") != 1:
+                raise ValueError
+            return datetime.fromisoformat(payload["created_at"]), UUID(payload["id"])
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise ValueError("Invalid work-items cursor") from exc
+
+    @staticmethod
+    def _sqlite_datetime_key(value: datetime) -> str:
+        if value.microsecond:
+            return value.strftime("%Y-%m-%d %H:%M:%S.%f")
+        return value.strftime("%Y-%m-%d %H:%M:%S")
+
     async def _enrich_exception(
         self,
         session: AsyncSession,
@@ -452,6 +657,7 @@ class AgentService:
             return None
 
         suggested = self._suggested_action_for(event)
+        next_step_hints = self._exception_next_step_hints(event, suggested)
 
         now = datetime.now(timezone.utc)
         created_utc = event.created_at.replace(tzinfo=timezone.utc) if event.created_at.tzinfo is None else event.created_at
@@ -471,12 +677,95 @@ class AgentService:
             event_timeline=timeline,
             suggested_action=suggested,
             trace_context=trace_context,
+            next_step_hints=next_step_hints,
             computed_metadata={
                 "time_since_created_hours": round((now - created_utc).total_seconds() / 3600, 1),
                 "retry_count": (event.metadata_ or {}).get("retry_count", 0),
                 "is_retryable": suggested.action_type == SuggestedActionType.RETRY_INGEST,
             },
         )
+
+    def _exception_next_step_hints(
+        self,
+        event: OrderEvent,
+        suggested_action: SuggestedAction,
+    ) -> list[str]:
+        """Return concrete next steps for a single exception event."""
+        if event.resolved:
+            return [
+                "Review resolution notes before reopening or taking further action.",
+            ]
+
+        hints = list(
+            NEXT_STEP_HINTS.get(
+                event.exception_type,
+                [
+                    "Inspect the event timeline and raw ingest metadata.",
+                    "Decide whether to retry, correct data, or escalate manually.",
+                ],
+            )
+        )
+
+        metadata = event.metadata_ or {}
+        retry_count = metadata.get("retry_count")
+        if suggested_action.action_type == SuggestedActionType.RETRY_INGEST:
+            if retry_count:
+                hints.insert(
+                    1,
+                    f"Review retry_count={retry_count} before scheduling another retry.",
+                )
+            else:
+                hints.insert(
+                    1,
+                    "Confirm no retry is already scheduled before starting one.",
+                )
+
+        if event.event_type == EventType.RETRY_EXHAUSTED:
+            hints.append("Escalate because automated retries are exhausted.")
+        if event.severity == Severity.CRITICAL:
+            hints.insert(0, "Escalate immediately because severity is critical.")
+
+        hints.append("Resolve the exception only after action and evidence are recorded.")
+        return self._dedupe_hints(hints)
+
+    def _order_context_next_step_hints(
+        self,
+        order: UnifiedOrder,
+        open_exceptions: list[EnrichedExceptionView],
+    ) -> list[str]:
+        """Aggregate actionable hints from order state and open exceptions."""
+        hints: list[str] = []
+
+        for exception in open_exceptions:
+            hints.extend(exception.next_step_hints)
+
+        if open_exceptions and order.status == OrderStatus.REQUIRES_REVIEW:
+            hints.append(
+                "Resolve open exceptions before moving the order out of requires_review."
+            )
+        elif open_exceptions and order.status == OrderStatus.FAILED:
+            hints.append(
+                "Resolve or escalate open exceptions before retrying failed processing."
+            )
+        elif not open_exceptions and order.status == OrderStatus.REQUIRES_REVIEW:
+            hints.append(
+                "Inspect the event timeline to identify why the order requires review."
+            )
+        elif not open_exceptions and order.status == OrderStatus.FAILED:
+            hints.append("Inspect the latest error event before deciding on a retry.")
+
+        return self._dedupe_hints(hints)
+
+    @staticmethod
+    def _dedupe_hints(hints: list[str]) -> list[str]:
+        deduped = []
+        seen = set()
+        for hint in hints:
+            if hint in seen:
+                continue
+            seen.add(hint)
+            deduped.append(hint)
+        return deduped
 
     def _build_trace_context(
         self,

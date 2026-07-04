@@ -29,6 +29,45 @@ SUGGESTED_ACTIONS: dict[ExceptionType, ActionType] = {
 }
 
 
+NEXT_STEP_HINTS: dict[ExceptionType, list[str]] = {
+    ExceptionType.RATE_LIMIT_HIT: [
+        "Check retry history before scheduling another attempt.",
+        "Schedule the next retry with backoff after the rate limit window.",
+        "Escalate if retries are exhausted or throttling persists.",
+    ],
+    ExceptionType.VALIDATION_ERROR: [
+        "Inspect validation errors against the original raw payload.",
+        "Confirm whether the source payload is malformed or the adapter schema is stale.",
+        "Send the order to manual review if required source data is missing.",
+    ],
+    ExceptionType.TRANSFORMATION_ERROR: [
+        "Inspect transformation metadata and the original raw payload.",
+        "Check adapter mapping for missing or incompatible source fields.",
+        "Replay the raw ingest after correcting the mapping or payload.",
+    ],
+    ExceptionType.DATA_DISCREPANCY: [
+        "Compare source totals, line items, and the unified order values.",
+        "Decide which source of truth should update the order record.",
+        "Record the chosen correction before resolving the discrepancy.",
+    ],
+    ExceptionType.FULFILLMENT_FAILURE: [
+        "Check fulfillment status for each line item.",
+        "Retry fulfillment sync after confirming the downstream service is available.",
+        "Escalate to operations if fulfillment state cannot be reconciled.",
+    ],
+    ExceptionType.HANDOFF_FAILURE: [
+        "Confirm the downstream handoff target and credentials are healthy.",
+        "Retry the handoff with the current unified order payload.",
+        "Escalate if the downstream system continues rejecting the order.",
+    ],
+    ExceptionType.SOURCE_UNREACHABLE: [
+        "Verify the source system status and adapter connectivity.",
+        "Retry ingestion after connectivity recovers.",
+        "Escalate if the source remains unreachable past the retry window.",
+    ],
+}
+
+
 class SuggestedActionType(str, Enum):
     """Executable action classes exposed to agents."""
 
@@ -138,7 +177,53 @@ class EnrichedExceptionView(BaseModel):
     event_timeline: list[EventTimelineEntry] = []
     suggested_action: SuggestedAction
     trace_context: TraceContext
+    next_step_hints: list[str] = Field(default_factory=list)
     computed_metadata: dict = {}
+
+
+class AgentWorkItem(BaseModel):
+    """Compact exception card for triage-first agent reads."""
+
+    id: UUID
+    exception_type: ExceptionType
+    severity: Severity
+    order_external_id: Optional[str] = None
+    suggested_action: str
+    age: float
+
+
+class AgentStandardWorkItem(AgentWorkItem):
+    """Work item card with lightweight order context."""
+
+    order_summary: Optional[OrderSummary]
+
+
+class AgentFullWorkItem(AgentStandardWorkItem):
+    """Work item card with full order context needed for deeper reasoning."""
+
+    raw_payload: Optional[str]
+    event_timeline: list[EventTimelineEntry]
+
+
+class AgentWorkItemsPage(BaseModel):
+    """Cursor-paged work item list."""
+
+    items: list[AgentWorkItem] = Field(default_factory=list)
+    next_cursor: Optional[str] = None
+
+
+class AgentStandardWorkItemsPage(BaseModel):
+    """Cursor-paged standard work item list."""
+
+    items: list[AgentStandardWorkItem] = Field(default_factory=list)
+    next_cursor: Optional[str] = None
+
+
+class AgentFullWorkItemsPage(BaseModel):
+    """Cursor-paged full work item list."""
+
+    items: list[AgentFullWorkItem] = Field(default_factory=list)
+    next_cursor: Optional[str] = None
 
 
 class OrderContextView(BaseModel):
@@ -159,6 +244,7 @@ class OrderContextView(BaseModel):
     raw_ingests: list[dict] = []
     open_exceptions: list[EnrichedExceptionView] = []
     trace_context: TraceContext
+    next_step_hints: list[str] = Field(default_factory=list)
     computed_metadata: dict = {}
 
 
