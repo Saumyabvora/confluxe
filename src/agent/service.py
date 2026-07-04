@@ -626,6 +626,7 @@ class AgentService:
         """Aggregate counts for dashboard."""
         base_query = (
             select(OrderEvent)
+            .options(selectinload(OrderEvent.order))
             .where(OrderEvent.exception_type.isnot(None))
             .where(OrderEvent.resolved == False)  # noqa: E712
         )
@@ -646,9 +647,8 @@ class AgentService:
                 et = event.exception_type.value
                 by_type[et] = by_type.get(et, 0) + 1
 
-            # Get channel from event metadata or order
-            adapter = (event.metadata_ or {}).get("adapter_name", "unknown")
-            by_channel[adapter] = by_channel.get(adapter, 0) + 1
+            channel = self._summary_channel_key(event)
+            by_channel[channel] = by_channel.get(channel, 0) + 1
 
             if oldest is None:
                 oldest = event.created_at
@@ -659,6 +659,17 @@ class AgentService:
             by_exception_type=by_type,
             by_channel=by_channel,
             oldest_unresolved_at=oldest,
+        )
+
+    def _summary_channel_key(self, event: OrderEvent) -> str:
+        metadata = event.metadata_ or {}
+        channel = self._resolve_source_channel(metadata, event.order)
+        if channel:
+            return channel.value
+        return str(
+            metadata.get("source_channel")
+            or metadata.get("adapter_name")
+            or "unknown"
         )
 
     def _apply_exception_filters(

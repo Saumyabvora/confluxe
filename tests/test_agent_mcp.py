@@ -227,6 +227,52 @@ class TestAgentMCPTools:
                 idempotency_key="stale-mcp-retry",
             )
 
+    @pytest.mark.asyncio
+    async def test_summary_uses_order_channel_without_adapter_metadata(
+        self,
+        session_factory,
+        mcp_seeded_order,
+    ):
+        async with session_factory() as session:
+            now = datetime.now(timezone.utc)
+            ebay_order = UnifiedOrder(
+                id=uuid.uuid4(),
+                external_order_id="MCP-EBAY-SUMMARY-001",
+                source_channel=SourceChannel.EBAY,
+                status=OrderStatus.FAILED,
+                customer_email="buyer@example.com",
+                customer_name="Ebay Buyer",
+                currency="USD",
+                total_amount=25.00,
+                subtotal_amount=25.00,
+                tax_amount=0,
+                shipping_amount=0,
+                discount_amount=0,
+                placed_at=now,
+            )
+            session.add(ebay_order)
+            await session.flush()
+
+            session.add(
+                OrderEvent(
+                    order_id=ebay_order.id,
+                    event_type=EventType.VALIDATION_FAILED,
+                    source=EventSource.SYSTEM,
+                    severity=Severity.ERROR,
+                    title="eBay validation failure without adapter metadata",
+                    exception_type=ExceptionType.VALIDATION_ERROR,
+                    resolved=False,
+                    created_at=now,
+                )
+            )
+            await session.commit()
+
+        summary = await AgentMCPTools(session_factory).get_exception_summary()
+
+        assert summary["by_channel"]["shopify"] == 1
+        assert summary["by_channel"]["ebay"] == 1
+        assert "unknown" not in summary["by_channel"]
+
 
 class TestAgentMCPServer:
     @pytest.mark.asyncio

@@ -142,6 +142,9 @@ Response:
 }
 ```
 
+`by_channel` uses the linked order `source_channel` when present, then falls
+back to event `source_channel` or `adapter_name` metadata.
+
 ### Get Order Context (for Agent Reasoning)
 
 ```bash

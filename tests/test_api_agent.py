@@ -766,3 +766,48 @@ class TestAgentWithSeededData:
         data = response.json()
         assert data["total_open"] >= 1
         assert "error" in data["by_severity"]
+
+    @pytest.mark.asyncio
+    async def test_exception_summary_uses_order_channel_without_metadata(
+        self, client, session_factory, seeded_data
+    ):
+        async with session_factory() as session:
+            now = datetime.now(timezone.utc)
+            ebay_order = UnifiedOrder(
+                id=uuid.uuid4(),
+                external_order_id="AGENT-EBAY-SUMMARY-001",
+                source_channel=SourceChannel.EBAY,
+                status=OrderStatus.FAILED,
+                customer_email="buyer@example.com",
+                customer_name="Ebay Buyer",
+                currency="USD",
+                total_amount=25.00,
+                subtotal_amount=25.00,
+                tax_amount=0,
+                shipping_amount=0,
+                discount_amount=0,
+                placed_at=now,
+            )
+            session.add(ebay_order)
+            await session.flush()
+
+            session.add(
+                OrderEvent(
+                    order_id=ebay_order.id,
+                    event_type=EventType.VALIDATION_FAILED,
+                    source=EventSource.SYSTEM,
+                    severity=Severity.ERROR,
+                    title="eBay validation failure without adapter metadata",
+                    exception_type=ExceptionType.VALIDATION_ERROR,
+                    resolved=False,
+                    created_at=now,
+                )
+            )
+            await session.commit()
+
+        response = await client.get("/agent/summary")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["by_channel"]["ebay"] == 1
+        assert "unknown" not in data["by_channel"]
