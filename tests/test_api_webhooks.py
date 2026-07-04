@@ -72,3 +72,28 @@ class TestAmazonWebhook:
         data = response.json()
         assert data["status"] == "accepted"
         assert "stubbed" in data["message"].lower() or "amazon" in data["message"].lower()
+
+
+class TestEbayWebhook:
+    @pytest.mark.asyncio
+    async def test_success(self, client, ebay_payload):
+        response = await client.post(
+            "/webhooks/ebay/orders",
+            content=ebay_payload,
+            headers={"content-type": "application/json"},
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "accepted"
+        assert "order_id" in data
+
+    @pytest.mark.asyncio
+    async def test_validation_failure(self, client):
+        response = await client.post(
+            "/webhooks/ebay/orders",
+            content=b'{"not": "an ebay order"}',
+            headers={"content-type": "application/json"},
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "validation_failed"

@@ -22,6 +22,7 @@ async def health_check(session: AsyncSession = Depends(get_session)):
         "adapters": {
             "shopify": "active",
             "amazon": "stubbed",
+            "ebay": "active",
             "legacy_3pl": "stubbed",
         },
     }

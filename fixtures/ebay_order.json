@@ -1,0 +1,131 @@
+{
+  "orderId": "19-12345-67890",
+  "legacyOrderId": "123456789012-123456789012",
+  "creationDate": "2026-04-02T10:15:00.000Z",
+  "lastModifiedDate": "2026-04-02T10:18:00.000Z",
+  "orderFulfillmentStatus": "NOT_STARTED",
+  "orderPaymentStatus": "PAID",
+  "sellerId": "mosaic-market",
+  "buyer": {
+    "username": "alex-buyer",
+    "email": "alex.rivera@example.com",
+    "taxAddress": {
+      "addressLine1": "175 Market Street",
+      "addressLine2": "Suite 8",
+      "city": "San Francisco",
+      "stateOrProvince": "CA",
+      "postalCode": "94105",
+      "countryCode": "US"
+    }
+  },
+  "pricingSummary": {
+    "priceSubtotal": {
+      "value": "100.00",
+      "currency": "USD"
+    },
+    "deliveryCost": {
+      "value": "10.00",
+      "currency": "USD"
+    },
+    "priceDiscountSubtotal": {
+      "value": "5.00",
+      "currency": "USD"
+    },
+    "tax": {
+      "value": "8.00",
+      "currency": "USD"
+    },
+    "total": {
+      "value": "113.00",
+      "currency": "USD"
+    }
+  },
+  "lineItems": [
+    {
+      "lineItemId": "1001",
+      "legacyItemId": "987654321001",
+      "sku": "EBAY-KURTA-IND-M",
+      "title": "Handloom Cotton Kurta",
+      "quantity": 1,
+      "lineItemCost": {
+        "value": "60.00",
+        "currency": "USD"
+      },
+      "total": {
+        "value": "60.00",
+        "currency": "USD"
+      },
+      "taxAmount": {
+        "value": "4.80",
+        "currency": "USD"
+      },
+      "lineItemFulfillmentStatus": "NOT_STARTED",
+      "variationAspects": [
+        {
+          "name": "Size",
+          "value": "M"
+        },
+        {
+          "name": "Color",
+          "value": "Indigo Blue"
+        }
+      ]
+    },
+    {
+      "lineItemId": "1002",
+      "legacyItemId": "987654321002",
+      "sku": "EBAY-DUPATTA-CRL",
+      "title": "Block Print Cotton Dupatta",
+      "quantity": 2,
+      "lineItemCost": {
+        "value": "20.00",
+        "currency": "USD"
+      },
+      "total": {
+        "value": "40.00",
+        "currency": "USD"
+      },
+      "taxAmount": {
+        "value": "3.20",
+        "currency": "USD"
+      },
+      "lineItemFulfillmentStatus": "NOT_STARTED"
+    }
+  ],
+  "fulfillmentStartInstructions": [
+    {
+      "fulfillmentInstructionsType": "SHIP_TO",
+      "minEstimatedDeliveryDate": "2026-04-05T00:00:00.000Z",
+      "maxEstimatedDeliveryDate": "2026-04-08T00:00:00.000Z",
+      "shippingStep": {
+        "shipTo": {
+          "fullName": "Alex Rivera",
+          "email": "alex.rivera@example.com",
+          "contactAddress": {
+            "addressLine1": "175 Market Street",
+            "addressLine2": "Suite 8",
+            "city": "San Francisco",
+            "stateOrProvince": "CA",
+            "postalCode": "94105",
+            "countryCode": "US"
+          },
+          "primaryPhone": {
+            "phoneNumber": "+1-555-555-0100"
+          }
+        },
+        "shippingCarrierCode": "USPS",
+        "shippingServiceCode": "Priority"
+      }
+    }
+  ],
+  "cancelStatus": {
+    "cancelState": "NONE_REQUESTED"
+  },
+  "paymentSummary": {
+    "payments": [
+      {
+        "paymentStatus": "PAID"
+      }
+    ]
+  }
+}
