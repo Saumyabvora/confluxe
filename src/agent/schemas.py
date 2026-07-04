@@ -90,6 +90,13 @@ class AgentStandardWorkItem(AgentWorkItem):
     order_summary: Optional[OrderSummary]
 
 
+class AgentFullWorkItem(AgentStandardWorkItem):
+    """Work item card with full order context needed for deeper reasoning."""
+
+    raw_payload: Optional[str]
+    event_timeline: list[EventTimelineEntry]
+
+
 class AgentWorkItemsPage(BaseModel):
     """Cursor-paged work item list."""
 
@@ -101,6 +108,13 @@ class AgentStandardWorkItemsPage(BaseModel):
     """Cursor-paged standard work item list."""
 
     items: list[AgentStandardWorkItem] = Field(default_factory=list)
+    next_cursor: Optional[str] = None
+
+
+class AgentFullWorkItemsPage(BaseModel):
+    """Cursor-paged full work item list."""
+
+    items: list[AgentFullWorkItem] = Field(default_factory=list)
     next_cursor: Optional[str] = None
 
 

@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.agent.schemas import (
+    AgentFullWorkItemsPage,
     AgentStandardWorkItemsPage,
     AgentWorkItemsPage,
     ResolveExceptionRequest,
@@ -37,12 +38,14 @@ async def list_exceptions(
 
 @router.get(
     "/work-items",
-    response_model=AgentStandardWorkItemsPage | AgentWorkItemsPage,
+    response_model=(
+        AgentFullWorkItemsPage | AgentStandardWorkItemsPage | AgentWorkItemsPage
+    ),
 )
 async def list_work_items(
     session: AsyncSession = Depends(get_session),
     agent_service: AgentService = Depends(_get_agent_service),
-    view: Literal["compact", "standard"] = Query(default="compact"),
+    view: Literal["compact", "standard", "full"] = Query(default="compact"),
     limit: int = Query(default=50, ge=1, le=200),
     cursor: str | None = None,
 ):

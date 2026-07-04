@@ -13,7 +13,7 @@ from src.domain.enums import (
     Severity,
     SourceChannel,
 )
-from src.domain.models import OrderEvent, OrderLineItem, UnifiedOrder
+from src.domain.models import OrderEvent, OrderLineItem, RawIngest, UnifiedOrder
 
 
 class TestAgentExceptionsAPI:
@@ -67,6 +67,15 @@ class TestAgentWithSeededData:
                 fulfillment_status=FulfillmentStatus.PENDING,
             )
             session.add(li)
+
+            raw_ingest = RawIngest(
+                order_id=order.id,
+                source_channel=SourceChannel.SHOPIFY,
+                raw_payload='{"source":"shopify","order":"AGENT-TEST-001"}',
+                content_type="application/json",
+                checksum="test-api-agent-raw",
+            )
+            session.add(raw_ingest)
 
             # Unresolved exception
             exc_event = OrderEvent(
@@ -163,6 +172,32 @@ class TestAgentWithSeededData:
         assert "raw_data" not in item
         assert "raw_payload" not in item
         assert "event_timeline" not in item
+
+    @pytest.mark.asyncio
+    async def test_list_work_items_full_with_data(self, client, seeded_data):
+        response = await client.get("/agent/work-items?view=full")
+        assert response.status_code == 200
+        data = response.json()
+
+        assert set(data) == {"items", "next_cursor"}
+        assert data["next_cursor"] is None
+        assert len(data["items"]) == 2
+
+        item = data["items"][0]
+        assert set(item) == {
+            "id",
+            "exception_type",
+            "severity",
+            "order_external_id",
+            "suggested_action",
+            "age",
+            "order_summary",
+            "raw_payload",
+            "event_timeline",
+        }
+        assert item["order_summary"]["external_order_id"] == "AGENT-TEST-001"
+        assert item["raw_payload"] == '{"source":"shopify","order":"AGENT-TEST-001"}'
+        assert len(item["event_timeline"]) == 2
 
     @pytest.mark.asyncio
     async def test_list_work_items_cursor_pagination(self, client, seeded_data):

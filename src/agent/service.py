@@ -11,6 +11,8 @@ from sqlalchemy.orm import selectinload
 
 from src.agent.schemas import (
     SUGGESTED_ACTIONS,
+    AgentFullWorkItem,
+    AgentFullWorkItemsPage,
     AgentStandardWorkItem,
     AgentStandardWorkItemsPage,
     AgentWorkItem,
@@ -34,7 +36,7 @@ from src.domain.service import OrderService
 
 logger = logging.getLogger(__name__)
 
-WorkItemView = Literal["compact", "standard"]
+WorkItemView = Literal["compact", "standard", "full"]
 
 
 class AgentService:
@@ -49,7 +51,7 @@ class AgentService:
         limit: int = 50,
         cursor: str | None = None,
         view: WorkItemView = "compact",
-    ) -> AgentWorkItemsPage | AgentStandardWorkItemsPage:
+    ) -> AgentWorkItemsPage | AgentStandardWorkItemsPage | AgentFullWorkItemsPage:
         """Return open-exception work items with cursor pagination."""
         created_at_expr = OrderEvent.created_at
         cursor_created_at = None
@@ -92,6 +94,17 @@ class AgentService:
             )
 
         now = datetime.now(timezone.utc)
+        if view == "full":
+            full_items = []
+            for event in page_events:
+                full_items.append(
+                    await self._build_full_work_item(session, event, now)
+                )
+            return AgentFullWorkItemsPage(
+                items=full_items,
+                next_cursor=next_cursor,
+            )
+
         if view == "standard":
             return AgentStandardWorkItemsPage(
                 items=[
@@ -336,6 +349,44 @@ class AgentService:
         return AgentStandardWorkItem(
             **compact.model_dump(),
             order_summary=self._build_order_summary(event.order),
+        )
+
+    async def _build_full_work_item(
+        self, session: AsyncSession, event: OrderEvent, now: datetime
+    ) -> AgentFullWorkItem:
+        """Build a work item with timeline and raw payload context."""
+        compact = self._build_work_item(event, now)
+        order = None
+        if event.order_id:
+            order = await self.order_service.get_order(session, event.order_id)
+
+        raw_payload = None
+        timeline: list[EventTimelineEntry] = []
+        if order:
+            raw_payload = (
+                order.raw_ingests[0].raw_payload if order.raw_ingests else None
+            )
+            timeline = [
+                EventTimelineEntry(
+                    id=e.id,
+                    event_type=e.event_type,
+                    source=e.source,
+                    severity=e.severity,
+                    title=e.title,
+                    detail=e.detail,
+                    exception_type=e.exception_type,
+                    resolved=e.resolved,
+                    created_at=e.created_at,
+                    metadata=e.metadata_,
+                )
+                for e in sorted(order.events, key=lambda x: x.created_at)
+            ]
+
+        return AgentFullWorkItem(
+            **compact.model_dump(),
+            order_summary=self._build_order_summary(order or event.order),
+            raw_payload=raw_payload,
+            event_timeline=timeline,
         )
 
     @staticmethod

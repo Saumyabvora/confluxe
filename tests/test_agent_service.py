@@ -14,7 +14,7 @@ from src.domain.enums import (
     Severity,
     SourceChannel,
 )
-from src.domain.models import OrderEvent, OrderLineItem, UnifiedOrder
+from src.domain.models import OrderEvent, OrderLineItem, RawIngest, UnifiedOrder
 from src.domain.service import OrderService
 
 
@@ -53,6 +53,15 @@ class TestAgentService:
             fulfillment_status=FulfillmentStatus.PENDING,
         )
         async_session.add(li)
+
+        raw_ingest = RawIngest(
+            order_id=order.id,
+            source_channel=SourceChannel.SHOPIFY,
+            raw_payload='{"source":"shopify","order":"TEST-001"}',
+            content_type="application/json",
+            checksum="test-agent-service-raw",
+        )
+        async_session.add(raw_ingest)
 
         # Add events: 1 resolved exception, 2 unresolved exceptions
         events = [
@@ -149,6 +158,32 @@ class TestAgentService:
         assert item.order_summary is not None
         assert item.order_summary.external_order_id == "TEST-001"
         assert item.order_summary.source_channel == SourceChannel.SHOPIFY
+
+    @pytest.mark.asyncio
+    async def test_get_work_items_full_adds_timeline_and_raw_payload(
+        self, async_session, seeded_order
+    ):
+        service = AgentService(OrderService())
+        page = await service.get_work_items(async_session, view="full")
+
+        assert len(page.items) == 2
+        assert page.next_cursor is None
+
+        item = page.items[0]
+        assert set(item.model_dump()) == {
+            "id",
+            "exception_type",
+            "severity",
+            "order_external_id",
+            "suggested_action",
+            "age",
+            "order_summary",
+            "raw_payload",
+            "event_timeline",
+        }
+        assert item.order_summary is not None
+        assert item.raw_payload == '{"source":"shopify","order":"TEST-001"}'
+        assert len(item.event_timeline) == 3
 
     @pytest.mark.asyncio
     async def test_get_work_items_cursor_pagination(self, async_session, seeded_order):
