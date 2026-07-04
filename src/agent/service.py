@@ -158,6 +158,9 @@ class AgentService:
     async def get_work_items(
         self,
         session: AsyncSession,
+        severity: Severity | None = None,
+        exception_type: ExceptionType | None = None,
+        source_channel: SourceChannel | None = None,
         limit: int = 50,
         cursor: str | None = None,
         view: WorkItemView = "compact",
@@ -178,6 +181,12 @@ class AgentService:
             .where(OrderEvent.exception_type.isnot(None))
             .where(OrderEvent.resolved == False)  # noqa: E712
             .order_by(created_at_expr.desc(), OrderEvent.id.desc())
+        )
+        query = self._apply_exception_filters(
+            query,
+            severity=severity,
+            exception_type=exception_type,
+            source_channel=source_channel,
         )
 
         if cursor:
@@ -244,24 +253,12 @@ class AgentService:
             .where(OrderEvent.resolved == False)  # noqa: E712
             .order_by(OrderEvent.created_at.desc())
         )
-
-        if severity:
-            query = query.where(OrderEvent.severity == severity)
-        if exception_type:
-            query = query.where(OrderEvent.exception_type == exception_type)
-        if source_channel:
-            query = query.outerjoin(
-                UnifiedOrder,
-                OrderEvent.order_id == UnifiedOrder.id,
-            ).where(
-                or_(
-                    UnifiedOrder.source_channel == source_channel,
-                    OrderEvent.metadata_["source_channel"].as_string()
-                    == source_channel.value,
-                    OrderEvent.metadata_["adapter_name"].as_string()
-                    == source_channel.value,
-                )
-            )
+        query = self._apply_exception_filters(
+            query,
+            severity=severity,
+            exception_type=exception_type,
+            source_channel=source_channel,
+        )
 
         query = query.offset(offset).limit(limit)
         result = await session.execute(query)
@@ -663,6 +660,39 @@ class AgentService:
             by_channel=by_channel,
             oldest_unresolved_at=oldest,
         )
+
+    def _apply_exception_filters(
+        self,
+        query,
+        *,
+        severity: Severity | None = None,
+        exception_type: ExceptionType | None = None,
+        source_channel: SourceChannel | None = None,
+    ):
+        """Apply common exception filters before pagination."""
+        if severity:
+            query = query.where(OrderEvent.severity == severity)
+        if exception_type:
+            query = query.where(OrderEvent.exception_type == exception_type)
+        if source_channel:
+            query = query.outerjoin(
+                UnifiedOrder,
+                OrderEvent.order_id == UnifiedOrder.id,
+            ).where(
+                or_(
+                    UnifiedOrder.source_channel == source_channel,
+                    and_(
+                        OrderEvent.order_id.is_(None),
+                        or_(
+                            OrderEvent.metadata_["source_channel"].as_string()
+                            == source_channel.value,
+                            OrderEvent.metadata_["adapter_name"].as_string()
+                            == source_channel.value,
+                        ),
+                    ),
+                )
+            )
+        return query
 
     def _build_work_item(self, event: OrderEvent, now: datetime) -> AgentWorkItem:
         """Build the compact card without timeline or raw payload fields."""

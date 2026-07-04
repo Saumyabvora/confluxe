@@ -113,6 +113,18 @@ curl "http://localhost:8000/agent/exceptions?exception_type=rate_limit_hit"
 curl "http://localhost:8000/agent/exceptions?source_channel=shopify"
 ```
 
+### Get Agent Work Items
+
+```bash
+# Compact work queue
+curl "http://localhost:8000/agent/work-items"
+
+# Filter the queue before pagination
+curl "http://localhost:8000/agent/work-items?source_channel=shopify&severity=error&limit=10"
+```
+
+Work items support `severity`, `exception_type`, and `source_channel` filters plus cursor pagination. Filtering is applied before `limit`, so a filtered queue page is not emptied by newer work from other channels.
+
 ### Get Agent Summary
 
 ```bash
@@ -183,7 +195,7 @@ It exposes typed tools for the same agent workflow:
 - `retry_ingest`
 - `get_exception_summary`
 
-The `get_order_context` MCP tool returns the redacted context-v2 shape by default, including section selection, raw payload digests, source-vs-normalized diffs, and next-step hints.
+The `list_work_items` MCP tool accepts the same `severity`, `exception_type`, and `source_channel` filters as the HTTP work queue. The `get_order_context` MCP tool returns the redacted context-v2 shape by default, including section selection, raw payload digests, source-vs-normalized diffs, and next-step hints.
 
 ## Running Tests
 

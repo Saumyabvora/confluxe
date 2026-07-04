@@ -57,6 +57,9 @@ async def list_work_items(
     session: AsyncSession = Depends(get_session),
     agent_service: AgentService = Depends(_get_agent_service),
     view: Literal["compact", "standard", "full"] = Query(default="compact"),
+    severity: Severity | None = None,
+    exception_type: ExceptionType | None = None,
+    source_channel: SourceChannel | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     cursor: str | None = None,
 ):
@@ -64,6 +67,9 @@ async def list_work_items(
     try:
         return await agent_service.get_work_items(
             session,
+            severity=severity,
+            exception_type=exception_type,
+            source_channel=source_channel,
             limit=limit,
             cursor=cursor,
             view=view,

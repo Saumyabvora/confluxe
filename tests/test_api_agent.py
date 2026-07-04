@@ -267,6 +267,56 @@ class TestAgentWithSeededData:
         assert "event_timeline" not in item
 
     @pytest.mark.asyncio
+    async def test_list_work_items_filters_source_channel_before_limit(
+        self, client, session_factory, seeded_data
+    ):
+        async with session_factory() as session:
+            now = datetime.now(timezone.utc)
+            ebay_order = UnifiedOrder(
+                id=uuid.uuid4(),
+                external_order_id="AGENT-EBAY-WORK-001",
+                source_channel=SourceChannel.EBAY,
+                status=OrderStatus.FAILED,
+                customer_email="buyer@example.com",
+                customer_name="Ebay Buyer",
+                currency="USD",
+                total_amount=25.00,
+                subtotal_amount=25.00,
+                tax_amount=0,
+                shipping_amount=0,
+                discount_amount=0,
+                placed_at=now,
+            )
+            session.add(ebay_order)
+            await session.flush()
+
+            session.add(
+                OrderEvent(
+                    order_id=ebay_order.id,
+                    event_type=EventType.VALIDATION_FAILED,
+                    source=EventSource.SYSTEM,
+                    severity=Severity.ERROR,
+                    title="Newer eBay validation failure",
+                    exception_type=ExceptionType.VALIDATION_ERROR,
+                    resolved=False,
+                    created_at=now + timedelta(minutes=1),
+                    metadata_={"adapter_name": "ebay"},
+                )
+            )
+            await session.commit()
+
+        response = await client.get(
+            "/agent/work-items",
+            params={"source_channel": "shopify", "limit": 1},
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert len(data["items"]) == 1
+        assert data["items"][0]["order_id"] == str(seeded_data["order_id"])
+        assert data["items"][0]["order_external_id"] == "AGENT-TEST-001"
+
+    @pytest.mark.asyncio
     async def test_compact_work_item_can_drive_context_and_action(
         self, client, seeded_data
     ):

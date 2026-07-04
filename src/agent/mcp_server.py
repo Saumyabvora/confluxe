@@ -20,6 +20,7 @@ from src.agent.service import (
     AgentService,
 )
 from src.database import async_session_factory
+from src.domain.enums import ExceptionType, Severity, SourceChannel
 from src.domain.service import OrderService
 
 
@@ -40,6 +41,9 @@ class AgentMCPTools:
     async def list_work_items(
         self,
         view: WorkItemView = "compact",
+        severity: Severity | None = None,
+        exception_type: ExceptionType | None = None,
+        source_channel: SourceChannel | None = None,
         limit: int = 50,
         cursor: str | None = None,
     ) -> dict[str, Any]:
@@ -48,10 +52,29 @@ class AgentMCPTools:
             valid = ", ".join(sorted(VALID_WORK_ITEM_VIEWS))
             raise ValueError(f"Invalid work item view '{view}'. Valid views: {valid}")
 
+        severity = self._normalize_enum(
+            severity,
+            Severity,
+            "severity",
+        )
+        exception_type = self._normalize_enum(
+            exception_type,
+            ExceptionType,
+            "exception_type",
+        )
+        source_channel = self._normalize_enum(
+            source_channel,
+            SourceChannel,
+            "source_channel",
+        )
+
         async with self.session_factory() as session:
             page = await self.agent_service.get_work_items(
                 session,
                 view=view,
+                severity=severity,
+                exception_type=exception_type,
+                source_channel=source_channel,
                 limit=limit,
                 cursor=cursor,
             )
@@ -147,6 +170,18 @@ class AgentMCPTools:
             )
         return normalized
 
+    @staticmethod
+    def _normalize_enum(value, enum_type, label):
+        if value is None or isinstance(value, enum_type):
+            return value
+        try:
+            return enum_type(value)
+        except ValueError as exc:
+            valid = ", ".join(item.value for item in enum_type)
+            raise ValueError(
+                f"Invalid {label} '{value}'. Valid values: {valid}"
+            ) from exc
+
 
 def create_mcp_server(
     session_factory: async_sessionmaker[AsyncSession] = async_session_factory,
@@ -159,11 +194,21 @@ def create_mcp_server(
     @mcp.tool()
     async def list_work_items(
         view: WorkItemView = "compact",
+        severity: Severity | None = None,
+        exception_type: ExceptionType | None = None,
+        source_channel: SourceChannel | None = None,
         limit: int = 50,
         cursor: str | None = None,
     ) -> dict[str, Any]:
         """List unresolved order exception work items."""
-        return await tools.list_work_items(view=view, limit=limit, cursor=cursor)
+        return await tools.list_work_items(
+            view=view,
+            severity=severity,
+            exception_type=exception_type,
+            source_channel=source_channel,
+            limit=limit,
+            cursor=cursor,
+        )
 
     @mcp.tool()
     async def get_order_context(

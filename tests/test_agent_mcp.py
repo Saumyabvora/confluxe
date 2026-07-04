@@ -157,6 +157,59 @@ class TestAgentMCPTools:
             await tools.list_work_items(view="raw")
 
     @pytest.mark.asyncio
+    async def test_list_work_items_accepts_queue_filters(
+        self,
+        session_factory,
+        mcp_seeded_order,
+    ):
+        async with session_factory() as session:
+            now = datetime.now(timezone.utc)
+            ebay_order = UnifiedOrder(
+                id=uuid.uuid4(),
+                external_order_id="MCP-EBAY-WORK-001",
+                source_channel=SourceChannel.EBAY,
+                status=OrderStatus.FAILED,
+                customer_email="buyer@example.com",
+                customer_name="Ebay Buyer",
+                currency="USD",
+                total_amount=25.00,
+                subtotal_amount=25.00,
+                tax_amount=0,
+                shipping_amount=0,
+                discount_amount=0,
+                placed_at=now,
+            )
+            session.add(ebay_order)
+            await session.flush()
+
+            session.add(
+                OrderEvent(
+                    order_id=ebay_order.id,
+                    event_type=EventType.VALIDATION_FAILED,
+                    source=EventSource.SYSTEM,
+                    severity=Severity.ERROR,
+                    title="Newer eBay validation failure",
+                    exception_type=ExceptionType.VALIDATION_ERROR,
+                    resolved=False,
+                    created_at=now + timedelta(minutes=1),
+                    metadata_={"adapter_name": "ebay"},
+                )
+            )
+            await session.commit()
+
+        tools = AgentMCPTools(session_factory)
+
+        work_items = await tools.list_work_items(
+            source_channel="shopify",
+            severity="warning",
+            limit=1,
+        )
+
+        assert len(work_items["items"]) == 1
+        assert work_items["items"][0]["id"] == str(mcp_seeded_order["exception_id"])
+        assert work_items["items"][0]["order_id"] == str(mcp_seeded_order["order_id"])
+
+    @pytest.mark.asyncio
     async def test_retry_ingest_rejects_resolved_exception(
         self,
         session_factory,
@@ -199,7 +252,13 @@ class TestAgentMCPServer:
         get_context_tool = next(
             tool for tool in tools.tools if tool.name == "get_order_context"
         )
+        list_work_items_tool = next(
+            tool for tool in tools.tools if tool.name == "list_work_items"
+        )
         assert get_context_tool.inputSchema["properties"]["order_id"]["format"] == "uuid"
         assert "sections" in get_context_tool.inputSchema["properties"]
+        assert "source_channel" in list_work_items_tool.inputSchema["properties"]
+        assert "severity" in list_work_items_tool.inputSchema["properties"]
+        assert "exception_type" in list_work_items_tool.inputSchema["properties"]
         assert summary.isError is False
         assert json.loads(summary.content[0].text)["total_open"] == 0
