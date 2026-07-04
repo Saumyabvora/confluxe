@@ -177,6 +177,59 @@ class TestAgentWithSeededData:
         ]
 
     @pytest.mark.asyncio
+    async def test_list_exceptions_filters_source_channel_before_limit(
+        self, client, session_factory, seeded_data
+    ):
+        async with session_factory() as session:
+            now = datetime.now(timezone.utc)
+            ebay_order = UnifiedOrder(
+                id=uuid.uuid4(),
+                external_order_id="AGENT-EBAY-001",
+                source_channel=SourceChannel.EBAY,
+                status=OrderStatus.FAILED,
+                customer_email="buyer@example.com",
+                customer_name="Ebay Buyer",
+                currency="USD",
+                total_amount=25.00,
+                subtotal_amount=25.00,
+                tax_amount=0,
+                shipping_amount=0,
+                discount_amount=0,
+                placed_at=now,
+            )
+            session.add(ebay_order)
+            await session.flush()
+
+            session.add(
+                OrderEvent(
+                    order_id=ebay_order.id,
+                    event_type=EventType.VALIDATION_FAILED,
+                    source=EventSource.SYSTEM,
+                    severity=Severity.ERROR,
+                    title="Newer eBay validation failure",
+                    exception_type=ExceptionType.VALIDATION_ERROR,
+                    resolved=False,
+                    created_at=now + timedelta(minutes=1),
+                    metadata_={"adapter_name": "ebay"},
+                )
+            )
+            await session.commit()
+
+        response = await client.get(
+            "/agent/exceptions",
+            params={"source_channel": "shopify", "limit": 1},
+        )
+
+        assert response.status_code == 200
+        exceptions = response.json()
+        assert len(exceptions) == 1
+        assert exceptions[0]["order_summary"]["source_channel"] == "shopify"
+        assert exceptions[0]["id"] in {
+            str(seeded_data["exception_id"]),
+            str(seeded_data["newer_exception_id"]),
+        }
+
+    @pytest.mark.asyncio
     async def test_list_work_items_compact_with_data(self, client, seeded_data):
         response = await client.get("/agent/work-items?view=compact")
         assert response.status_code == 200

@@ -249,6 +249,19 @@ class AgentService:
             query = query.where(OrderEvent.severity == severity)
         if exception_type:
             query = query.where(OrderEvent.exception_type == exception_type)
+        if source_channel:
+            query = query.outerjoin(
+                UnifiedOrder,
+                OrderEvent.order_id == UnifiedOrder.id,
+            ).where(
+                or_(
+                    UnifiedOrder.source_channel == source_channel,
+                    OrderEvent.metadata_["source_channel"].as_string()
+                    == source_channel.value,
+                    OrderEvent.metadata_["adapter_name"].as_string()
+                    == source_channel.value,
+                )
+            )
 
         query = query.offset(offset).limit(limit)
         result = await session.execute(query)
