@@ -116,12 +116,19 @@ class TestAgentWithSeededData:
                 event_type=EventType.TRANSFORMATION_FAILED,
                 source=EventSource.SYSTEM,
                 severity=Severity.WARNING,
-                title="Transformation failed",
+                title="Transformation failed for agent@test.com",
+                detail="Buyer phone +1 555 010 2222 failed validation.",
                 exception_type=ExceptionType.TRANSFORMATION_ERROR,
-                raw_data={"payload_fragment": "do not include"},
+                raw_data={
+                    "payload_fragment": "agent@test.com",
+                    "buyer": {"phone": "+1 555 010 2222"},
+                },
                 resolved=False,
                 created_at=now,
-                metadata_={"adapter_name": "shopify"},
+                metadata_={
+                    "adapter_name": "shopify",
+                    "buyer_email": "agent@test.com",
+                },
             )
             session.add(newer_exc_event)
             await session.flush()
@@ -395,18 +402,41 @@ class TestAgentWithSeededData:
         order_id = str(seeded_data["order_id"])
         response = await client.get(
             f"/agent/orders/{order_id}/context-v2",
-            params={"sections": "exceptions"},
+            params={"sections": "timeline,exceptions"},
         )
         assert response.status_code == 200
         data = response.json()
 
-        assert data["sections"] == ["exceptions"]
+        assert data["sections"] == ["timeline", "exceptions"]
         assert "summary" not in data
         assert "raw" not in data
         assert data["exceptions"]
-        exception = data["exceptions"][0]
+        exception = next(
+            item
+            for item in data["exceptions"]
+            if item["id"] == str(seeded_data["newer_exception_id"])
+        )
         assert "raw_payload" not in exception
+        assert "agent@test.com" not in str(exception)
+        assert "+1 555 010 2222" not in str(exception)
+        assert exception["title"] == "Transformation failed for [REDACTED_EMAIL]"
+        assert exception["detail"] == "Buyer phone [REDACTED_PHONE] failed validation."
+        assert exception["raw_data"]["payload_fragment"] == "[REDACTED_EMAIL]"
+        assert exception["raw_data"]["buyer"]["phone"] == "[REDACTED_PHONE]"
+        assert exception["metadata"]["buyer_email"] == "[REDACTED_EMAIL]"
         assert exception["order_summary"]["customer_email"] == "[REDACTED_EMAIL]"
+
+        timeline_entry = next(
+            item
+            for item in data["timeline"]
+            if item["id"] == str(seeded_data["newer_exception_id"])
+        )
+        assert "agent@test.com" not in str(timeline_entry)
+        assert "+1 555 010 2222" not in str(timeline_entry)
+        assert timeline_entry["title"] == "Transformation failed for [REDACTED_EMAIL]"
+        assert timeline_entry["detail"] == (
+            "Buyer phone [REDACTED_PHONE] failed validation."
+        )
 
     @pytest.mark.asyncio
     async def test_get_order_context_not_found(self, client):

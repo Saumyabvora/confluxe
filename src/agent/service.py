@@ -391,8 +391,8 @@ class AgentService:
                 event_type=e.event_type,
                 source=e.source,
                 severity=e.severity,
-                title=e.title,
-                detail=e.detail,
+                title=self._redact_string(e.title),
+                detail=self._redact_optional_string(e.detail),
                 exception_type=e.exception_type,
                 resolved=e.resolved,
                 created_at=e.created_at,
@@ -771,12 +771,18 @@ class AgentService:
 
         return exception.model_copy(
             update={
+                "title": self._redact_string(exception.title),
+                "detail": self._redact_optional_string(exception.detail),
                 "metadata": self._redact_value(exception.metadata),
                 "raw_data": self._redact_value(exception.raw_data),
                 "raw_payload": None,
                 "event_timeline": [
                     entry.model_copy(
-                        update={"metadata": self._redact_value(entry.metadata)}
+                        update={
+                            "title": self._redact_string(entry.title),
+                            "detail": self._redact_optional_string(entry.detail),
+                            "metadata": self._redact_value(entry.metadata),
+                        }
                     )
                     for entry in exception.event_timeline
                 ],
@@ -836,6 +842,12 @@ class AgentService:
     def _redact_string(value: str) -> str:
         value = EMAIL_RE.sub("[REDACTED_EMAIL]", value)
         return PHONE_RE.sub("[REDACTED_PHONE]", value)
+
+    @staticmethod
+    def _redact_optional_string(value: str | None) -> str | None:
+        if value is None:
+            return None
+        return AgentService._redact_string(value)
 
     @staticmethod
     def _is_sensitive_key(key: str, path: list[str]) -> bool:
