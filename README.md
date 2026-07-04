@@ -154,6 +154,24 @@ curl -X POST http://localhost:8000/agent/exceptions/{exception_id}/resolve \
   -d '{"resolved_by": "agent", "resolution_notes": "Retried successfully after backoff"}'
 ```
 
+### MCP Order Tools
+
+Run the local MCP server over stdio:
+
+```bash
+python3 -m src.agent.mcp_server
+```
+
+It exposes typed tools for the same agent workflow:
+
+- `list_work_items`
+- `get_order_context`
+- `resolve_exception`
+- `retry_ingest`
+- `get_exception_summary`
+
+The `get_order_context` MCP tool returns the redacted context-v2 shape by default, including section selection, raw payload digests, source-vs-normalized diffs, and next-step hints.
+
 ## Running Tests
 
 ```bash
@@ -213,6 +231,7 @@ docker-compose exec app pytest -v
 │   │   └── exceptions.py       # Domain exceptions
 │   ├── agent/
 │   │   ├── service.py          # AgentService (enriched exceptions, order context, resolution)
+│   │   ├── mcp_server.py       # MCP order tools for agent workflows
 │   │   └── schemas.py          # Agent response models + SUGGESTED_ACTIONS mapping
 │   └── api/
 │       ├── health.py           # GET /health
