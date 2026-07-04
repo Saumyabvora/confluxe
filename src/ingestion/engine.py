@@ -3,8 +3,8 @@
 import hashlib
 import logging
 import uuid
-from datetime import datetime, timezone
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.adapters.base import OrderAdapter
@@ -17,7 +17,7 @@ from src.domain.enums import (
     SourceChannel,
 )
 from src.domain.exceptions import DuplicateIngestError, IngestionError, ValidationError
-from src.domain.models import UnifiedOrder
+from src.domain.models import RawIngest, UnifiedOrder
 from src.domain.schemas import OrderEventCreate, RawIngestCreate
 from src.domain.service import OrderService
 
@@ -68,26 +68,17 @@ class IngestionEngine:
         event_source = _EVENT_SOURCE_MAP.get(source_channel, EventSource.SYSTEM)
         checksum = hashlib.sha256(raw_payload).hexdigest()
 
-        # Step 1: Check for duplicates before persisting anything.
-        # This avoids hitting the unique constraint on raw_ingests.checksum.
-        if await self.order_service.check_duplicate(session, checksum):
-            logger.info("Duplicate payload detected (checksum=%s)", checksum[:12])
-            raise DuplicateIngestError(
-                "Duplicate payload detected", adapter_name=source_channel
-            )
-
-        # Step 2: Persist raw ingest immediately for durability.
-        # Uses a separate short-lived connection to ensure the raw payload
-        # survives even if the main transaction rolls back later.
+        # Step 1: Persist raw ingest immediately for durability.
+        # This uses a separate transaction so validation failures cannot roll
+        # back the audit record.
         raw_ingest = await self._persist_raw_ingest(
-            session=session,
             source_channel=source_channel,
             raw_payload=raw_payload,
             content_type=content_type,
             checksum=checksum,
         )
 
-        # Step 3: Look up adapter
+        # Step 2: Look up adapter
         adapter = self._adapters.get(source_channel)
         if not adapter:
             raise IngestionError(
@@ -95,40 +86,37 @@ class IngestionEngine:
                 adapter_name=source_channel,
             )
 
-        # Step 4: INGESTION_STARTED event
-        await self.order_service.create_event(
-            session,
-            OrderEventCreate(
-                event_type=EventType.INGESTION_STARTED,
-                source=event_source,
-                severity=Severity.INFO,
-                title=f"Ingestion started from {source_channel}",
-                metadata={"correlation_id": correlation_id, "adapter_name": source_channel},
-            ),
+        trace_metadata = self._build_trace_metadata(
+            correlation_id=correlation_id,
+            source_channel=source_channel,
+            raw_ingest_id=raw_ingest.id,
+            checksum=checksum,
         )
 
         try:
-            # Step 5: Validate
+            # Step 3: Validate before opening the main order transaction.
             is_valid, error_msg = await adapter.validate_payload(raw_payload, headers=headers)
             if not is_valid:
-                raw_ingest.processing_status = ProcessingStatus.FAILED
-                raw_ingest.error_message = error_msg or "Validation failed"
-                await self.order_service.create_event(
-                    session,
-                    OrderEventCreate(
-                        event_type=EventType.VALIDATION_FAILED,
-                        source=event_source,
-                        severity=Severity.ERROR,
-                        title="Payload validation failed",
-                        detail=error_msg or "",
-                        exception_type=ExceptionType.VALIDATION_ERROR,
-                        metadata={"correlation_id": correlation_id},
-                    ),
+                failure_message = error_msg or "Validation failed"
+                await self._record_validation_failure(
+                    raw_ingest_id=raw_ingest.id,
+                    event_source=event_source,
+                    error_message=failure_message,
+                    trace_metadata=trace_metadata,
                 )
-                await session.flush()
-                raise ValidationError(
-                    error_msg or "Validation failed", adapter_name=source_channel
-                )
+                raise ValidationError(failure_message, adapter_name=source_channel)
+
+            # Step 4: INGESTION_STARTED event
+            await self.order_service.create_event(
+                session,
+                OrderEventCreate(
+                    event_type=EventType.INGESTION_STARTED,
+                    source=event_source,
+                    severity=Severity.INFO,
+                    title=f"Ingestion started from {source_channel}",
+                    metadata=trace_metadata,
+                ),
+            )
 
             await self.order_service.create_event(
                 session,
@@ -137,11 +125,11 @@ class IngestionEngine:
                     source=event_source,
                     severity=Severity.INFO,
                     title="Payload validation passed",
-                    metadata={"correlation_id": correlation_id},
+                    metadata=trace_metadata,
                 ),
             )
 
-            # Step 6: Transform
+            # Step 5: Transform
             unified_order_data = await adapter.transform(raw_payload)
 
             await self.order_service.create_event(
@@ -151,20 +139,28 @@ class IngestionEngine:
                     source=event_source,
                     severity=Severity.INFO,
                     title="Transformation completed",
-                    metadata={"correlation_id": correlation_id},
+                    metadata=self._build_trace_metadata(
+                        correlation_id=correlation_id,
+                        source_channel=source_channel,
+                        raw_ingest_id=raw_ingest.id,
+                        checksum=checksum,
+                        external_order_id=unified_order_data.external_order_id,
+                    ),
                 ),
             )
 
-            # Step 7: Persist order
+            # Step 6: Persist order
             order = await self.order_service.create_order(session, unified_order_data)
 
-            # Step 8: Link raw ingest to order
+            # Step 7: Link raw ingest to order
             await self.order_service.link_raw_ingest_to_order(session, raw_ingest.id, order.id)
 
-            # Step 9: Update raw ingest status
-            raw_ingest.processing_status = ProcessingStatus.PROCESSED
+            # Step 8: Update raw ingest status
+            persisted_raw_ingest = await session.get(RawIngest, raw_ingest.id)
+            if persisted_raw_ingest:
+                persisted_raw_ingest.processing_status = ProcessingStatus.PROCESSED
 
-            # Step 10: INGESTION_COMPLETED event (linked to order)
+            # Step 9: INGESTION_COMPLETED event (linked to order)
             await self.order_service.create_event(
                 session,
                 OrderEventCreate(
@@ -173,7 +169,14 @@ class IngestionEngine:
                     source=event_source,
                     severity=Severity.INFO,
                     title=f"Order {order.external_order_id} ingested successfully",
-                    metadata={"correlation_id": correlation_id},
+                    metadata=self._build_trace_metadata(
+                        correlation_id=correlation_id,
+                        source_channel=source_channel,
+                        raw_ingest_id=raw_ingest.id,
+                        checksum=checksum,
+                        order_id=order.id,
+                        external_order_id=order.external_order_id,
+                    ),
                 ),
             )
 
@@ -190,29 +193,82 @@ class IngestionEngine:
                 f"Ingestion failed: {e}", adapter_name=source_channel
             ) from e
 
+    async def _record_validation_failure(
+        self,
+        *,
+        raw_ingest_id: uuid.UUID,
+        event_source: EventSource,
+        error_message: str,
+        trace_metadata: dict,
+    ) -> None:
+        """Durably mark the raw ingest failed and persist the validation exception."""
+        async with self.session_factory() as durable_session:
+            raw_ingest = await durable_session.get(RawIngest, raw_ingest_id)
+            if raw_ingest is not None:
+                raw_ingest.processing_status = ProcessingStatus.FAILED
+                raw_ingest.error_message = error_message
+
+            await self.order_service.create_event(
+                durable_session,
+                OrderEventCreate(
+                    event_type=EventType.VALIDATION_FAILED,
+                    source=event_source,
+                    severity=Severity.ERROR,
+                    title="Payload validation failed",
+                    detail=error_message,
+                    exception_type=ExceptionType.VALIDATION_ERROR,
+                    metadata=trace_metadata,
+                ),
+            )
+            await durable_session.commit()
+
     async def _persist_raw_ingest(
         self,
-        session: AsyncSession,
         source_channel: str,
         raw_payload: bytes,
         content_type: str,
         checksum: str,
-    ) -> "RawIngest":
-        """Persist raw payload using a savepoint for partial durability.
+    ) -> RawIngest:
+        """Persist raw payload in its own transaction before risky processing."""
+        async with self.session_factory() as durable_session:
+            try:
+                raw_ingest = await self.order_service.create_raw_ingest(
+                    durable_session,
+                    RawIngestCreate(
+                        source_channel=SourceChannel(source_channel),
+                        raw_payload=raw_payload.decode("utf-8", errors="replace"),
+                        content_type=content_type,
+                        checksum=checksum,
+                    ),
+                )
+                await durable_session.commit()
+                return raw_ingest
+            except IntegrityError as exc:
+                await durable_session.rollback()
+                logger.info("Duplicate payload detected (checksum=%s)", checksum[:12])
+                raise DuplicateIngestError(
+                    "Duplicate payload detected", adapter_name=source_channel
+                ) from exc
 
-        In production, this would use a separate connection pool to guarantee
-        the raw payload survives even if the main transaction rolls back.
-        Here we use the same session for simplicity — the webhook endpoint
-        always returns 200 and catches all exceptions, so data loss is
-        mitigated at the API layer.
-        """
-        raw_ingest = await self.order_service.create_raw_ingest(
-            session,
-            RawIngestCreate(
-                source_channel=SourceChannel(source_channel),
-                raw_payload=raw_payload.decode("utf-8", errors="replace"),
-                content_type=content_type,
-                checksum=checksum,
-            ),
-        )
-        return raw_ingest
+    def _build_trace_metadata(
+        self,
+        *,
+        correlation_id: str,
+        source_channel: str,
+        raw_ingest_id: uuid.UUID,
+        checksum: str,
+        order_id: uuid.UUID | None = None,
+        external_order_id: str | None = None,
+    ) -> dict[str, str]:
+        metadata = {
+            "correlation_id": correlation_id,
+            "raw_ingest_id": str(raw_ingest_id),
+            "source_channel": source_channel,
+            "adapter_name": source_channel,
+            "checksum": checksum,
+        }
+        if order_id is not None:
+            metadata["order_id"] = str(order_id)
+        if external_order_id is not None:
+            metadata["external_order_id"] = external_order_id
+        return metadata

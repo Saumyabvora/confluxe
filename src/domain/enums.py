@@ -86,6 +86,36 @@ class ExceptionType(str, Enum):
     SOURCE_UNREACHABLE = "source_unreachable"
 
 
+class ErrorCode(str, Enum):
+    """Stable agent-facing error taxonomy."""
+
+    FULFILLMENT_FAILURE = ExceptionType.FULFILLMENT_FAILURE.value
+    HANDOFF_FAILURE = ExceptionType.HANDOFF_FAILURE.value
+    DATA_DISCREPANCY = ExceptionType.DATA_DISCREPANCY.value
+    RATE_LIMIT_HIT = ExceptionType.RATE_LIMIT_HIT.value
+    VALIDATION_ERROR = ExceptionType.VALIDATION_ERROR.value
+    TRANSFORMATION_ERROR = ExceptionType.TRANSFORMATION_ERROR.value
+    SOURCE_UNREACHABLE = ExceptionType.SOURCE_UNREACHABLE.value
+
+
+class ExceptionState(str, Enum):
+    """Stable lifecycle states for agent-facing exceptions."""
+
+    OPEN = "open"
+    RESOLVED = "resolved"
+
+
+class ActionType(str, Enum):
+    """Stable action taxonomy for agent suggestions."""
+
+    RETRY_WITH_BACKOFF = "retry_with_backoff"
+    FLAG_FOR_MANUAL_REVIEW = "flag_for_manual_review"
+    COMPARE_SOURCE_AND_UNIFIED_DATA = "compare_source_and_unified_data"
+    RETRY_FULFILLMENT_SYNC = "retry_fulfillment_sync"
+    RETRY_HANDOFF = "retry_handoff"
+    INVESTIGATE_MANUALLY = "investigate_manually"
+
+
 class ProcessingStatus(str, Enum):
     """Processing state of a raw ingest record."""
 

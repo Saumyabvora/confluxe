@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from src.domain.enums import (
+    ActionType,
     EventSource,
     EventType,
     ExceptionType,
@@ -16,14 +17,14 @@ from src.domain.enums import (
 
 
 # Suggested actions mapping
-SUGGESTED_ACTIONS: dict[ExceptionType, str] = {
-    ExceptionType.RATE_LIMIT_HIT: "retry_with_backoff",
-    ExceptionType.VALIDATION_ERROR: "flag_for_manual_review",
-    ExceptionType.TRANSFORMATION_ERROR: "flag_for_manual_review",
-    ExceptionType.DATA_DISCREPANCY: "compare_source_and_unified_data",
-    ExceptionType.FULFILLMENT_FAILURE: "retry_fulfillment_sync",
-    ExceptionType.HANDOFF_FAILURE: "retry_handoff",
-    ExceptionType.SOURCE_UNREACHABLE: "retry_with_backoff",
+SUGGESTED_ACTIONS: dict[ExceptionType, ActionType] = {
+    ExceptionType.RATE_LIMIT_HIT: ActionType.RETRY_WITH_BACKOFF,
+    ExceptionType.VALIDATION_ERROR: ActionType.FLAG_FOR_MANUAL_REVIEW,
+    ExceptionType.TRANSFORMATION_ERROR: ActionType.FLAG_FOR_MANUAL_REVIEW,
+    ExceptionType.DATA_DISCREPANCY: ActionType.COMPARE_SOURCE_AND_UNIFIED_DATA,
+    ExceptionType.FULFILLMENT_FAILURE: ActionType.RETRY_FULFILLMENT_SYNC,
+    ExceptionType.HANDOFF_FAILURE: ActionType.RETRY_HANDOFF,
+    ExceptionType.SOURCE_UNREACHABLE: ActionType.RETRY_WITH_BACKOFF,
 }
 
 
@@ -53,6 +54,19 @@ class EventTimelineEntry(BaseModel):
     metadata: Optional[dict] = None
 
 
+class TraceContext(BaseModel):
+    """Stable trace fields agents can use to correlate payloads and events."""
+
+    correlation_id: Optional[str] = None
+    event_id: Optional[UUID] = None
+    order_id: Optional[UUID] = None
+    raw_ingest_id: Optional[UUID] = None
+    source_channel: Optional[SourceChannel] = None
+    adapter_name: Optional[str] = None
+    external_order_id: Optional[str] = None
+    checksum: Optional[str] = None
+
+
 class EnrichedExceptionView(BaseModel):
     """Full context for an exception -- everything an agent needs to act."""
     id: UUID
@@ -69,7 +83,8 @@ class EnrichedExceptionView(BaseModel):
     order_summary: Optional[OrderSummary] = None
     raw_payload: Optional[str] = None
     event_timeline: list[EventTimelineEntry] = []
-    suggested_action: str = ""
+    suggested_action: ActionType = ActionType.INVESTIGATE_MANUALLY
+    trace_context: TraceContext
     computed_metadata: dict = {}
 
 
@@ -90,6 +105,7 @@ class OrderContextView(BaseModel):
     event_timeline: list[EventTimelineEntry] = []
     raw_ingests: list[dict] = []
     open_exceptions: list[EnrichedExceptionView] = []
+    trace_context: TraceContext
     computed_metadata: dict = {}
 
 
