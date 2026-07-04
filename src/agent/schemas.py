@@ -187,8 +187,10 @@ class AgentWorkItem(BaseModel):
     id: UUID
     exception_type: ExceptionType
     severity: Severity
+    order_id: Optional[UUID] = None
     order_external_id: Optional[str] = None
     suggested_action: str
+    action: SuggestedAction
     age: float
 
 

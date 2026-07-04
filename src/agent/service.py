@@ -490,17 +490,16 @@ class AgentService:
             else event.created_at
         )
         order_external_id = event.order.external_order_id if event.order else None
-        suggested = SUGGESTED_ACTIONS.get(
-            event.exception_type,
-            ActionType.INVESTIGATE_MANUALLY,
-        )
+        action = self._suggested_action_for(event)
 
         return AgentWorkItem(
             id=event.id,
             exception_type=event.exception_type,
             severity=event.severity,
+            order_id=event.order_id,
             order_external_id=order_external_id,
-            suggested_action=suggested.value,
+            suggested_action=action.taxonomy_action.value,
+            action=action,
             age=round(max((now - created_utc).total_seconds(), 0) / 3600, 1),
         )
 

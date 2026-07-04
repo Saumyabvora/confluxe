@@ -183,16 +183,58 @@ class TestAgentWithSeededData:
             "id",
             "exception_type",
             "severity",
+            "order_id",
             "order_external_id",
             "suggested_action",
+            "action",
             "age",
         }
+        assert item["order_id"] == str(seeded_data["order_id"])
         assert item["order_external_id"] == "AGENT-TEST-001"
         assert item["suggested_action"] != ""
+        assert item["action"]["endpoint"].startswith("/agent/actions/")
+        assert item["action"]["idempotency_key"] == (
+            f"agent-action:{item['id']}:{item['action']['action_type']}"
+        )
+        assert item["action"]["payload_schema"]["required"] == [
+            "exception_id",
+            "idempotency_key",
+        ]
         assert item["age"] >= 0
         assert "raw_data" not in item
         assert "raw_payload" not in item
         assert "event_timeline" not in item
+
+    @pytest.mark.asyncio
+    async def test_compact_work_item_can_drive_context_and_action(
+        self, client, seeded_data
+    ):
+        response = await client.get("/agent/work-items", params={"limit": 1})
+        assert response.status_code == 200
+        item = response.json()["items"][0]
+
+        context_response = await client.get(
+            f"/agent/orders/{item['order_id']}/context"
+        )
+        assert context_response.status_code == 200
+        assert context_response.json()["order_id"] == item["order_id"]
+
+        action = item["action"]
+        action_response = await client.post(
+            action["endpoint"],
+            json={
+                "exception_id": item["id"],
+                "idempotency_key": action["idempotency_key"],
+                "requested_by": "agent",
+                "notes": "Handled from compact work item.",
+            },
+        )
+        assert action_response.status_code == 200
+        action_result = action_response.json()
+        assert action_result["action_type"] == action["action_type"]
+        assert action_result["idempotency_key"] == action["idempotency_key"]
+        assert action_result["exception_id"] == item["id"]
+        assert action_result["order_id"] == item["order_id"]
 
     @pytest.mark.asyncio
     async def test_list_work_items_standard_with_data(self, client, seeded_data):
@@ -209,8 +251,10 @@ class TestAgentWithSeededData:
             "id",
             "exception_type",
             "severity",
+            "order_id",
             "order_external_id",
             "suggested_action",
+            "action",
             "age",
             "order_summary",
         }
@@ -235,8 +279,10 @@ class TestAgentWithSeededData:
             "id",
             "exception_type",
             "severity",
+            "order_id",
             "order_external_id",
             "suggested_action",
+            "action",
             "age",
             "order_summary",
             "raw_payload",

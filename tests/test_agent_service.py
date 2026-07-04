@@ -182,15 +182,26 @@ class TestAgentService:
         assert page.next_cursor is None
 
         item = page.items[0]
+        assert item.order_id == seeded_order.id
         assert item.order_external_id == "TEST-001"
         assert item.suggested_action != ""
+        assert item.action.endpoint.startswith("/agent/actions/")
+        assert item.action.idempotency_key == (
+            f"agent-action:{item.id}:{item.action.action_type.value}"
+        )
+        assert item.action.payload_schema["required"] == [
+            "exception_id",
+            "idempotency_key",
+        ]
         assert item.age >= 0
         assert set(item.model_dump()) == {
             "id",
             "exception_type",
             "severity",
+            "order_id",
             "order_external_id",
             "suggested_action",
+            "action",
             "age",
         }
 
@@ -209,8 +220,10 @@ class TestAgentService:
             "id",
             "exception_type",
             "severity",
+            "order_id",
             "order_external_id",
             "suggested_action",
+            "action",
             "age",
             "order_summary",
         }
@@ -233,8 +246,10 @@ class TestAgentService:
             "id",
             "exception_type",
             "severity",
+            "order_id",
             "order_external_id",
             "suggested_action",
+            "action",
             "age",
             "order_summary",
             "raw_payload",
