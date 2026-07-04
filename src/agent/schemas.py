@@ -1,9 +1,10 @@
 from datetime import datetime
 from decimal import Decimal
+from enum import Enum
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from src.domain.enums import (
     ActionType,
@@ -26,6 +27,58 @@ SUGGESTED_ACTIONS: dict[ExceptionType, ActionType] = {
     ExceptionType.HANDOFF_FAILURE: ActionType.RETRY_HANDOFF,
     ExceptionType.SOURCE_UNREACHABLE: ActionType.RETRY_WITH_BACKOFF,
 }
+
+
+class SuggestedActionType(str, Enum):
+    """Executable action classes exposed to agents."""
+
+    RETRY_INGEST = "retry_ingest"
+    ESCALATE = "escalate"
+    MARK_REVIEW = "mark_review"
+
+
+class ActionRisk(str, Enum):
+    """Risk level for agent-executable actions."""
+
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+
+class SuggestedAction(BaseModel):
+    """Executable action recommendation for an open exception."""
+
+    id: str
+    label: str
+    action_type: SuggestedActionType
+    taxonomy_action: ActionType
+    endpoint: str
+    method: str = "POST"
+    payload_schema: dict = Field(default_factory=dict)
+    idempotency_key: str
+    risk: ActionRisk
+    expected_result: str
+
+
+class AgentActionRequest(BaseModel):
+    """Request body accepted by executable agent action endpoints."""
+
+    exception_id: UUID
+    idempotency_key: str = Field(min_length=1)
+    requested_by: str = "agent"
+    notes: str = ""
+
+
+class AgentActionResult(BaseModel):
+    """Deterministic result returned by idempotent agent action endpoints."""
+
+    action_type: SuggestedActionType
+    idempotency_key: str
+    status: str
+    event_id: UUID
+    exception_id: UUID
+    order_id: Optional[UUID] = None
+    expected_result: str
 
 
 class OrderSummary(BaseModel):
@@ -83,7 +136,7 @@ class EnrichedExceptionView(BaseModel):
     order_summary: Optional[OrderSummary] = None
     raw_payload: Optional[str] = None
     event_timeline: list[EventTimelineEntry] = []
-    suggested_action: ActionType = ActionType.INVESTIGATE_MANUALLY
+    suggested_action: SuggestedAction
     trace_context: TraceContext
     computed_metadata: dict = {}
 

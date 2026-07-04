@@ -1,8 +1,13 @@
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from src.agent.schemas import ResolveExceptionRequest
-from src.agent.service import AgentService
+from src.agent.schemas import AgentActionRequest, ResolveExceptionRequest, SuggestedActionType
+from src.agent.service import (
+    AgentActionConflict,
+    AgentActionInvalid,
+    AgentActionNotFound,
+    AgentService,
+)
 from src.database import get_session
 from src.domain.enums import ExceptionType, Severity, SourceChannel
 
@@ -57,6 +62,67 @@ async def resolve_exception(
         return {"status": "resolved", "event_id": str(event.id)}
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+
+async def _execute_action(
+    action_type: SuggestedActionType,
+    body: AgentActionRequest,
+    session: AsyncSession,
+    agent_service: AgentService,
+):
+    try:
+        return await agent_service.execute_action(session, action_type, body)
+    except AgentActionNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except AgentActionConflict as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except AgentActionInvalid as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/actions/retry-ingest")
+async def retry_ingest_action(
+    body: AgentActionRequest,
+    session: AsyncSession = Depends(get_session),
+    agent_service: AgentService = Depends(_get_agent_service),
+):
+    """Schedule a retry for the ingestion flow associated with an exception."""
+    return await _execute_action(
+        SuggestedActionType.RETRY_INGEST,
+        body,
+        session,
+        agent_service,
+    )
+
+
+@router.post("/actions/escalate")
+async def escalate_action(
+    body: AgentActionRequest,
+    session: AsyncSession = Depends(get_session),
+    agent_service: AgentService = Depends(_get_agent_service),
+):
+    """Escalate an exception for human operations review."""
+    return await _execute_action(
+        SuggestedActionType.ESCALATE,
+        body,
+        session,
+        agent_service,
+    )
+
+
+@router.post("/actions/mark-review")
+async def mark_review_action(
+    body: AgentActionRequest,
+    session: AsyncSession = Depends(get_session),
+    agent_service: AgentService = Depends(_get_agent_service),
+):
+    """Mark the affected order as requiring review."""
+    return await _execute_action(
+        SuggestedActionType.MARK_REVIEW,
+        body,
+        session,
+        agent_service,
+    )
 
 
 @router.get("/summary")

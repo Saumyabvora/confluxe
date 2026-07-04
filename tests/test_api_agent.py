@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import select
 
 from src.domain.enums import (
     EventSource,
@@ -41,7 +42,7 @@ class TestAgentWithSeededData:
                 id=uuid.uuid4(),
                 external_order_id="AGENT-TEST-001",
                 source_channel=SourceChannel.SHOPIFY,
-                status=OrderStatus.REQUIRES_REVIEW,
+                status=OrderStatus.FAILED,
                 customer_email="agent@test.com",
                 customer_name="Agent Test",
                 currency="INR",
@@ -116,6 +117,16 @@ class TestAgentWithSeededData:
         assert trace_context["external_order_id"] == "AGENT-TEST-001"
         assert trace_context["checksum"] == "agent-api-checksum"
 
+        action = exceptions[0]["suggested_action"]
+        assert action["action_type"] == "escalate"
+        assert action["taxonomy_action"] == "compare_source_and_unified_data"
+        assert action["endpoint"] == "/agent/actions/escalate"
+        assert action["method"] == "POST"
+        assert action["payload_schema"]["required"] == [
+            "exception_id",
+            "idempotency_key",
+        ]
+
     @pytest.mark.asyncio
     async def test_get_order_context(self, client, seeded_data):
         order_id = str(seeded_data["order_id"])
@@ -160,6 +171,76 @@ class TestAgentWithSeededData:
             json={"resolved_by": "agent"},
         )
         assert response.status_code == 404
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("endpoint", "action_type", "status", "event_type"),
+        [
+            (
+                "/agent/actions/retry-ingest",
+                "retry_ingest",
+                "retry_scheduled",
+                EventType.RETRY_SCHEDULED,
+            ),
+            (
+                "/agent/actions/escalate",
+                "escalate",
+                "escalated",
+                EventType.EXCEPTION_RAISED,
+            ),
+            (
+                "/agent/actions/mark-review",
+                "mark_review",
+                "marked_review",
+                EventType.STATUS_CHANGED,
+            ),
+        ],
+    )
+    async def test_action_endpoint_idempotency(
+        self,
+        client,
+        session_factory,
+        seeded_data,
+        endpoint,
+        action_type,
+        status,
+        event_type,
+    ):
+        key = f"test-key:{seeded_data['exception_id']}:{action_type}"
+        body = {
+            "exception_id": str(seeded_data["exception_id"]),
+            "idempotency_key": key,
+        }
+
+        first = await client.post(endpoint, json=body)
+        second = await client.post(endpoint, json=body)
+
+        assert first.status_code == 200
+        assert second.status_code == 200
+        assert first.json() == second.json()
+
+        data = first.json()
+        assert data["action_type"] == action_type
+        assert data["idempotency_key"] == key
+        assert data["status"] == status
+        assert data["exception_id"] == str(seeded_data["exception_id"])
+
+        async with session_factory() as session:
+            result = await session.execute(
+                select(OrderEvent).where(OrderEvent.source == EventSource.AGENT)
+            )
+            matching_events = [
+                event
+                for event in result.scalars().all()
+                if (event.metadata_ or {}).get("idempotency_key") == key
+            ]
+
+            assert len(matching_events) == 1
+            assert matching_events[0].event_type == event_type
+
+            if action_type == "mark_review":
+                order = await session.get(UnifiedOrder, seeded_data["order_id"])
+                assert order.status == OrderStatus.REQUIRES_REVIEW
 
     @pytest.mark.asyncio
     async def test_exception_summary_with_data(self, client, seeded_data):

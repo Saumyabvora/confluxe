@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="business">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Confluxe — Agentic-Friendliness Plan</title>
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<link href="https://cdn.jsdelivr.net/npm/daisyui@5/dist/full.css" rel="stylesheet" type="text/css" />
+<style>
+  body { overflow-x: hidden; }
+  .wrap { max-width: 1040px; margin: 0 auto; }
+  .clamp { min-width: 0; }
+  .prop-card.selected { outline: 2px solid var(--fallback-p,#605dff); outline-offset: 2px; }
+  code { word-break: break-word; }
+</style>
+</head>
+<body class="bg-base-200 text-base-content">
+<div class="wrap px-4 py-8 clamp">
+
+  <!-- Header -->
+  <header class="mb-6">
+    <div class="badge badge-primary badge-outline mb-2">Technical plan · for your review</div>
+    <h1 class="text-3xl font-bold">Make Confluxe Agentic-Friendly</h1>
+    <p class="mt-2 text-base-content/70 max-w-2xl">
+      Goal: take the order-ingestion service from something an LLM can <em>read</em> to something an agent can safely <em>operate</em>.
+      Below is the current state, then 6 proposed improvements. <strong>Tick the ones you want built</strong> and send your selection back.
+    </p>
+    <div class="alert alert-info mt-4">
+      <span><strong>Codex verdict:</strong> “Agent-readable, not yet agent-operable.” Good <code>/agent/*</code> layer + event timeline exist,
+      but it optimizes for “give an LLM a big blob” instead of “give an agent a compact work queue, precise state, and safe actions.”</span>
+    </div>
+  </header>
+
+  <!-- Current shortcomings -->
+  <section class="mb-8">
+    <h2 class="text-xl font-semibold mb-3">Where it falls short today</h2>
+    <div class="grid gap-2 sm:grid-cols-2">
+      <div class="card bg-base-100 shadow-sm"><div class="card-body p-4 text-sm clamp">🪙 <strong>Token-heavy reads.</strong> <code>get_open_exceptions()</code> attaches full timeline + raw payload to every item, up to 50. Noisy for triage.</div></div>
+      <div class="card bg-base-100 shadow-sm"><div class="card-body p-4 text-sm clamp">🧱 <strong>All-or-nothing context.</strong> No projections, verbosity modes, timeline windowing, or payload truncation.</div></div>
+      <div class="card bg-base-100 shadow-sm"><div class="card-body p-4 text-sm clamp">🎯 <strong>Advice, not actions.</strong> <code>suggested_action</code> is a string, not a typed, executable affordance.</div></div>
+      <div class="card bg-base-100 shadow-sm"><div class="card-body p-4 text-sm clamp">🌀 <strong>Ambiguous state.</strong> <code>REQUIRES_REVIEW</code>, <code>agent_flags</code>, unresolved events, and <code>resolved</code> booleans overlap without one state machine.</div></div>
+      <div class="card bg-base-100 shadow-sm"><div class="card-body p-4 text-sm clamp">✍️ <strong>Read-only.</strong> Only write action is <em>resolve</em>. No retry / replay / escalate / mark-review.</div></div>
+      <div class="card bg-base-100 shadow-sm"><div class="card-body p-4 text-sm clamp">🧭 <strong>No <code>AGENTS.md</code>.</strong> Coding agents must infer architecture, commands, and safety rules from scattered docs.</div></div>
+    </div>
+  </section>
+
+  <!-- Proposals as a selectable form -->
+  <section class="mb-6">
+    <h2 class="text-xl font-semibold mb-1">Proposed improvements</h2>
+    <p class="text-sm text-base-content/60 mb-4">Effort <span class="badge badge-sm">S/M/L</span> · Impact <span class="badge badge-sm badge-success">H/M/L</span>. Tick to include.</p>
+
+    <form id="propForm" data-lavish-question="proposals"
+      onsubmit="event.preventDefault();
+        const picked=[...document.querySelectorAll('input[name=prop]:checked')].map(c=>c.value);
+        if(!picked.length){window.lavish.queuePrompt('I reviewed the plan but selected no proposals yet — hold for now.',{tag:'choice',text:'No proposals selected'});return;}
+        window.lavish.queuePrompt('Build these agentic-friendliness proposals for confluxe: '+picked.join(', ')+'. Dispatch a Codex crew (one per proposal) through the no-mistakes gate.',{tag:'choice',text:'Build: '+picked.join(', '),data:{proposals:picked}});">
+
+      <div class="grid gap-3">
+
+        <label class="prop-card card bg-base-100 shadow-sm cursor-pointer clamp">
+          <div class="card-body p-4 flex-row items-start gap-3 clamp">
+            <input type="checkbox" name="prop" value="1) AXI-style compact read layer" class="checkbox checkbox-primary mt-1" onchange="this.closest('.prop-card').classList.toggle('selected',this.checked)" />
+            <div class="clamp">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-semibold">1 · AXI-style compact read layer</span>
+                <span class="badge badge-sm badge-warning">Effort M</span><span class="badge badge-sm badge-success">Impact H</span>
+                <span class="badge badge-sm badge-outline">recommended first</span>
+              </div>
+              <p class="text-sm mt-1 clamp"><code>GET /agent/work-items</code> with <code>?view=compact|standard|full</code>, field projection, cursor pagination, raw-payload elision. Triage many exceptions without burning context.</p>
+            </div>
+          </div>
+        </label>
+
+        <label class="prop-card card bg-base-100 shadow-sm cursor-pointer clamp">
+          <div class="card-body p-4 flex-row items-start gap-3 clamp">
+            <input type="checkbox" name="prop" value="2) Structured suggested actions + idempotent action endpoints" class="checkbox checkbox-primary mt-1" onchange="this.closest('.prop-card').classList.toggle('selected',this.checked)" />
+            <div class="clamp">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-semibold">2 · Structured, executable actions</span>
+                <span class="badge badge-sm badge-success">Effort L</span><span class="badge badge-sm badge-success">Impact H</span>
+                <span class="badge badge-sm badge-outline">recommended first</span>
+              </div>
+              <p class="text-sm mt-1 clamp">Typed <code>SuggestedAction{action_type, endpoint, payload_schema, idempotency_key, risk, expected_result}</code> + idempotent <code>POST /agent/actions/retry-ingest|escalate|mark-review</code>. Advice → safe affordances.</p>
+            </div>
+          </div>
+        </label>
+
+        <label class="prop-card card bg-base-100 shadow-sm cursor-pointer clamp">
+          <div class="card-body p-4 flex-row items-start gap-3 clamp">
+            <input type="checkbox" name="prop" value="5) Deterministic taxonomy + trace context + rollback-durability fix" class="checkbox checkbox-primary mt-1" onchange="this.closest('.prop-card').classList.toggle('selected',this.checked)" />
+            <div class="clamp">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-semibold">5 · Deterministic taxonomy + trace context</span>
+                <span class="badge badge-sm badge-success">Effort L</span><span class="badge badge-sm badge-success">Impact H</span>
+                <span class="badge badge-sm badge-outline">recommended 2nd</span>
+              </div>
+              <p class="text-sm mt-1 clamp">Stable <code>ErrorCode/ExceptionState/ActionType</code> enums + top-level <code>trace_context</code>. Also fixes a real bug: failure events get rolled back today (engine.py:182).</p>
+            </div>
+          </div>
+        </label>
+
+        <label class="prop-card card bg-base-100 shadow-sm cursor-pointer clamp">
+          <div class="card-body p-4 flex-row items-start gap-3 clamp">
+            <input type="checkbox" name="prop" value="6) Repo-level AGENTS.md + agent eval fixtures" class="checkbox checkbox-primary mt-1" onchange="this.closest('.prop-card').classList.toggle('selected',this.checked)" />
+            <div class="clamp">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-semibold">6 · Repo <code>AGENTS.md</code> + eval fixtures</span>
+                <span class="badge badge-sm badge-success">Effort S</span><span class="badge badge-sm badge-warning">Impact M</span>
+                <span class="badge badge-sm badge-outline">cheap + high leverage</span>
+              </div>
+              <p class="text-sm mt-1 clamp">Architecture map, commands, invariants, “do not break” rules for coding agents + stable fixture examples of expected payload shapes.</p>
+            </div>
+          </div>
+        </label>
+
+        <label class="prop-card card bg-base-100 shadow-sm cursor-pointer clamp">
+          <div class="card-body p-4 flex-row items-start gap-3 clamp">
+            <input type="checkbox" name="prop" value="3) Order context v2 (sections, diffs, redaction, next_step_hints)" class="checkbox checkbox-primary mt-1" onchange="this.closest('.prop-card').classList.toggle('selected',this.checked)" />
+            <div class="clamp">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-semibold">3 · Order context v2</span>
+                <span class="badge badge-sm badge-warning">Effort M/L</span><span class="badge badge-sm badge-success">Impact H</span>
+              </div>
+              <p class="text-sm mt-1 clamp"><code>context-v2?sections=…</code>, source-vs-normalized diffs, raw digests, PII redaction, <code>next_step_hints</code>. The context packet for the current reasoning step, not a monolith.</p>
+            </div>
+          </div>
+        </label>
+
+        <label class="prop-card card bg-base-100 shadow-sm cursor-pointer clamp">
+          <div class="card-body p-4 flex-row items-start gap-3 clamp">
+            <input type="checkbox" name="prop" value="4) MCP server exposing typed order tools" class="checkbox checkbox-primary mt-1" onchange="this.closest('.prop-card').classList.toggle('selected',this.checked)" />
+            <div class="clamp">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-semibold">4 · MCP server for order tools</span>
+                <span class="badge badge-sm badge-warning">Effort M</span><span class="badge badge-sm badge-success">Impact H</span>
+                <span class="badge badge-sm badge-outline">after actions stabilize</span>
+              </div>
+              <p class="text-sm mt-1 clamp">Typed tools (<code>list_work_items, get_order_context, retry_ingest…</code>). FastAPI for humans, MCP for agents. Best once the HTTP action contracts (prop 2) settle.</p>
+            </div>
+          </div>
+        </label>
+
+      </div>
+
+      <div class="mt-5 flex flex-wrap items-center gap-3">
+        <button type="submit" class="btn btn-primary">Queue my selection →</button>
+        <span class="text-sm text-base-content/60">Then press <strong>Send to Agent</strong> in the Lavish toolbar. You can also annotate any card with a comment.</span>
+      </div>
+    </form>
+  </section>
+
+  <!-- Recommendation -->
+  <section class="mb-4">
+    <div class="card bg-base-100 shadow-sm">
+      <div class="card-body p-4 clamp">
+        <h3 class="font-semibold">My recommendation</h3>
+        <p class="text-sm mt-1">Start with <strong>1 + 2</strong> (turns it from readable to operable), then <strong>5</strong> (unblocks everything + fixes a real durability bug), and <strong>6</strong> is cheap enough to just do. <strong>3</strong> and <strong>4</strong> are strong follow-ups once the action contracts settle. For a first crew run, I'd suggest ticking <strong>1, 2, 5, 6</strong>.</p>
+        <p class="text-xs text-base-content/50 mt-2">Open question: build these as parallel Codex crew members (like the last run), or drive it through firstmate as the orchestrator? Note it below or tell me.</p>
+      </div>
+    </div>
+  </section>
+
+</div>
+</body>
+</html>
