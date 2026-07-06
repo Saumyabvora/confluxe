@@ -18,6 +18,12 @@ from src.domain.models import OrderEvent, OrderLineItem, UnifiedOrder
 
 class TestAgentExceptionsAPI:
     @pytest.mark.asyncio
+    async def test_agent_ping(self, client):
+        response = await client.get("/agent/ping")
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok", "service": "order-ingestion"}
+
+    @pytest.mark.asyncio
     async def test_list_exceptions_empty(self, client):
         response = await client.get("/agent/exceptions")
         assert response.status_code == 200

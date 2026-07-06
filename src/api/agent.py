@@ -13,6 +13,11 @@ def _get_agent_service(request: Request) -> AgentService:
     return request.app.state.agent_service
 
 
+@router.get("/ping")
+async def ping():
+    return {"status": "ok", "service": "order-ingestion"}
+
+
 @router.get("/exceptions")
 async def list_exceptions(
     session: AsyncSession = Depends(get_session),
